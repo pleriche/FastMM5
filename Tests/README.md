@@ -14,6 +14,7 @@ pwsh -File RunTests.ps1 -AllCompilers    # every installation that was found
 pwsh -File RunTests.ps1 -Only 23.0       # one specific installation
 pwsh -File RunTests.ps1 -Platforms Win32 # one platform only
 pwsh -File RunTests.ps1 -Quick           # shorter stress runs (for a quick check)
+pwsh -File RunTests.ps1 -PurePascal      # build FastMM5 without assembler (its Pascal code paths)
 pwsh -File RunTests.ps1 -VerboseOutput   # print the full output of every test
 pwsh -File RunTests.ps1 -ListCompilers   # only report what was found, run nothing
 pwsh -File RunTests.ps1 -TimeoutSeconds 600  # time limit per test run (default 300, 0 = none)
@@ -22,6 +23,12 @@ pwsh -File RunTests.ps1 -TimeoutSeconds 600  # time limit per test run (default 
 A test run that does not finish within the time limit is killed and counted as
 failed, with the last lines of its output, so a deadlock or a crash dialog fails
 the run instead of hanging it.
+
+`-PurePascal` builds every test (and test library) with `-DPurePascal`, so that
+FastMM5 uses its Pascal code instead of its assembler. That is the code Windows on
+ARM (Arm64EC) builds always use, so on an x86 machine this is the way to test it.
+The output and the summary then show the targets as "Win32 PurePascal" and
+"Win64 PurePascal". To test both, run the script twice.
 
 Nothing needs to be configured: the installed Delphi versions are read from the
 registry (and from `%EmbarcaderoRoot%` if that is set), and the newest one is
@@ -66,6 +73,17 @@ so that the JCL is not needed, into a `DebugSupportLibrary` directory of its own
 its path to the test. Run by hand, the test takes the path as its parameter, or
 loads the library by its default name.
 
+`FastMM5Test_LastError` needs `FastMM5Test_LastErrorLibrary`, a library with
+FastMM5 as its own memory manager. The script builds it from the `.dpr` of that
+name in this directory, like a test, and passes its path to the test. Run by
+hand, build the library the same way and pass its path as the parameter.
+
+`FastMM5Test_EarlyDebugMode` is built with
+`-DFastMM_DisableAutomaticInstall` as well (the `defines` of its entry in the
+script), so that it can enter debug mode before it installs FastMM5. Built by
+hand without that define, FastMM5 is already installed when the test starts,
+and the test fails.
+
 ## The tests
 
 | Program | What it covers |
@@ -81,6 +99,9 @@ loads the library by its default name.
 | `FastMM5Test_ScanHeaderBounds.dpr` | Corrupts the size fields in the debug header (`UserSize`, `StackTraceEntryCount`), which is what decides where the scan reads. Each case must produce a clean corruption report rather than an access violation. |
 | `FastMM5Test_MultiThreadStress.dpr` | Multithreaded allocation stress with optional cross thread frees through a lock free mailbox; asserts content integrity (also of the blocks that are freed by another thread, which are checked before they are freed) and the closing balance. Parameters: `Threads Iterations MaxBlockSize DebugMode CrossThreadFree`. The script runs it in debug mode, in normal mode, and in normal mode with blocks of up to 1 MB, so that large blocks (larger than about 546 KB) are included. |
 | `FastMM5Test_StackTraces.dpr` | The raw and frame based stack traces of the debug support library must report a known call chain in order, and FastMM5 must record it in the allocation and free stack traces of a debug block. Run from a callback of a system library and from a routine whose local buffer still holds the return addresses of earlier calls, the call chain must be followed by exactly its callers, both in the library's stack traces and in FastMM5's (the 32-bit raw stack trace used to report the stale return addresses too). The 64-bit build is based above 4GB and also checks that the stack trace includes the system library frames, both of which the 64-bit raw stack trace used to miss. Parameter: the path of the debug support library. |
+| `FastMM5Test_LastError.dpr` | `GetMem`, `ReallocMem` and `FreeMem` must not change the last error code, for small, medium and large blocks, on the main thread and on a new thread (whose first small block allocation assigns it a small block arena). Runs in the program and in `FastMM5Test_LastErrorLibrary`, a library with FastMM5 as its own memory manager: with the classic compilers a library reads a threadvar through `TlsGetValue`, which resets the last error code, so this is where the Pascal code (`-PurePascal`) needs care. The library is then unloaded while a thread that used it is still running, and the thread must end normally: FastMM5 uses fiber local storage to notice threads ending, and must free its slot when the library is unloaded. The check itself is in `FastMM5Test_LastErrorCheck.pas`. Parameter: the path of the library. |
+| `FastMM5Test_StrategySwitch.dpr` | Only `mmosOptimizeForSpeed` switches small block arena affinity on, and only outside debug mode. The strategy may be changed, and debug mode entered and left, by any thread at any time. The main thread switches between the three strategies about every 100 microseconds, and enters or leaves debug mode on every 16th switch, while worker threads allocate, reallocate and free small and medium blocks with a size dependent fill pattern, and a spawner thread keeps starting short lived threads (which are assigned arenas and counted, and end again). Asserts that every block keeps its content, that the allocated byte count returns to its starting value, that the TLS slot FastMM5 allocated at startup is kept while the strategy changes (the Pascal code has no TLS slot, so that check holds trivially with `-PurePascal`), and that in debug mode a thread reuses the small block spans another thread emptied, instead of filling new ones in an arena of its own. Parameters: `DurationMilliseconds WorkerThreads`. The script runs it for 5 seconds with 8 workers, 1 second with `-Quick`. |
+| `FastMM5Test_EarlyDebugMode.dpr` | An application that installs FastMM5 itself (`FastMM_DisableAutomaticInstall`) may enter debug mode before it calls `FastMM_Initialize`. Asserts that FastMM5 is then installed in debug mode with `mmosOptimizeForSpeed`, and that small block arena affinity is off from the start:  a thread reuses the small block spans another thread emptied, instead of filling new ones in an arena of its own (the check in `FastMM5Test_DebugModeSpanReuse.pas`, which `FastMM5Test_StrategySwitch` runs too). `FastMM5Test_EarlyDebugModeInit.pas` enters debug mode and installs FastMM5 in its initialization section, before `SysUtils` allocates anything. (A test whose name contains "install" or "setup" would need elevation:  Windows takes it for an installer.) No parameters. |
 
 `FastMM_TestUtils.pas` holds the shared scaffolding: the assertions, the failure
 counter and the exit code convention. It also silences message boxes and the

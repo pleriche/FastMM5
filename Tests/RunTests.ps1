@@ -25,6 +25,7 @@
       pwsh -File RunTests.ps1 -Only 23.0           # one specific installation
       pwsh -File RunTests.ps1 -Platforms Win32     # one platform only
       pwsh -File RunTests.ps1 -Quick               # shorter stress runs
+      pwsh -File RunTests.ps1 -PurePascal          # build FastMM5 without assembler (its Pascal code paths)
       pwsh -File RunTests.ps1 -VerboseOutput       # full output of every test
       pwsh -File RunTests.ps1 -ListCompilers       # only report what was found
       pwsh -File RunTests.ps1 -TimeoutSeconds 600  # time limit per test run (default 300, 0 = none)
@@ -35,6 +36,7 @@ param(
   [string[]]$Platforms = @('Win32', 'Win64'),
   [switch]$AllCompilers,
   [switch]$Quick,
+  [switch]$PurePascal,
   [switch]$VerboseOutput,
   [switch]$ListCompilers,
   [int]$TimeoutSeconds = 300
@@ -49,8 +51,9 @@ $compilerPathsFile = Join-Path $srcDir 'CompilerPaths.txt'
 # The tests, with the arguments to run them with.  The stress tests take a while,
 # so -Quick shortens them;  the others ignore their arguments.  A test with
 # debugLibrary set gets the path of the debug support library as its first
-# argument.  A test that is listed more than once is built once and run once per
-# entry.
+# argument.  A test with testLibrary set gets the path of that library, which is
+# built from the .dpr of that name in this directory, as its first argument.  A
+# test that is listed more than once is built once and run once per entry.
 #
 # DoubleFree runs once per block size class (small, medium and large), since
 # each class has its own double free guard.  MultiThreadStress runs in debug
@@ -75,7 +78,27 @@ $Tests = @(
   @{ name = 'FastMM5Test_MultiThreadStress';  args = @('4', '2000', '1000000', '0', '1')
                                               quickArgs = @('4', '500', '1000000', '0', '1') }
   @{ name = 'FastMM5Test_StackTraces';        args = @();            quickArgs = @(); debugLibrary = $true }
+  @{ name = 'FastMM5Test_LastError';          args = @();            quickArgs = @()
+                                              testLibrary = 'FastMM5Test_LastErrorLibrary' }
+  @{ name = 'FastMM5Test_StrategySwitch';     args = @('5000', '8'); quickArgs = @('1000', '8') }
+  @{ name = 'FastMM5Test_EarlyDebugMode';     args = @();            quickArgs = @()
+                                              defines = @('FastMM_DisableAutomaticInstall') }
 )
+
+# -PurePascal builds FastMM5 without assembler, in the tests and in the test
+# libraries.  (The debug support library does not contain FastMM5.)  A test with
+# defines set is built with those conditional defines as well.
+$fastMMDefineNames = @()
+if ($PurePascal) { $fastMMDefineNames = @('PurePascal') }
+
+# Returns the -D switch for the given conditional defines:  one switch, with the
+# defines separated by semicolons, or nothing if there are none.
+function Get-DefineSwitch([string[]]$Names) {
+  $Names = @($Names | Where-Object { $_ })
+  if ($Names.Count -eq 0) { return @() }
+  return @('-D' + ($Names -join ';'))
+}
+$fastMMDefines = @(Get-DefineSwitch $fastMMDefineNames)
 
 # The runs of a test that is listed more than once are told apart by their
 # arguments in the output.
@@ -310,12 +333,16 @@ foreach ($install in $selected) {
       continue
     }
 
-    $outDir = Join-Path $work "$($install.Name)-$platform"
+    # The target as it is shown in the output and the summary.
+    $target = $platform
+    if ($PurePascal) { $target = "$platform PurePascal" }
+
+    $outDir = Join-Path $work "$($install.Name)-$($target -replace ' ', '-')"
     if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
     New-Item -ItemType Directory -Path $outDir | Out-Null
 
     Write-Host ''
-    Write-Host "===================== $(Format-Installation $install) / $platform ====================="
+    Write-Host "===================== $(Format-Installation $install) / $target ====================="
 
     # Build the debug support library.  It is built without a stack tracing
     # library (ModuleAndOffsetOnly), so that the JCL is not needed.  It goes into
@@ -330,6 +357,7 @@ foreach ($install in $selected) {
       '-NSSystem;System.Win;Winapi' "-N$dllDir" "-E$dllDir" $debugLibrarySource 2>&1
 
     $buildOutputs = @{}
+    $libraryBuildOutputs = @{}
     foreach ($test in $Tests) {
       $dpr = Join-Path $srcDir "$($test.name).dpr"
       $exe = Join-Path $outDir "$($test.name).exe"
@@ -347,27 +375,46 @@ foreach ($install in $selected) {
         # -O gives the object file search path.  Nothing here links an .obj, but it
         # costs nothing and lets the same command line serve compilers whose RTL
         # declares external routines from .obj files.
+        $testDefines = @(Get-DefineSwitch (@($fastMMDefineNames) + @($test.defines)))
         Push-Location $srcDir
         try {
           $buildOutputs[$test.name] = & $info.exe -B -Q "-U$($srcDir);$($rootDir);$($info.lib)" `
-            "-O$($info.lib)" '-NSSystem;System.Win;Winapi;Vcl' "-N$outDir" "-E$outDir" $dpr 2>&1
+            "-O$($info.lib)" '-NSSystem;System.Win;Winapi;Vcl' "-N$outDir" "-E$outDir" @testDefines $dpr 2>&1
         } finally { Pop-Location }
       }
       $buildOutput = $buildOutputs[$test.name]
+
+      # A test library is built like a test, the first time a test needs it.
+      if ($test.testLibrary) {
+        $libraryPath = Join-Path $outDir "$($test.testLibrary).dll"
+        if (-not $libraryBuildOutputs.ContainsKey($test.testLibrary)) {
+          Push-Location $srcDir
+          try {
+            $libraryBuildOutputs[$test.testLibrary] = & $info.exe -B -Q "-U$($srcDir);$($rootDir);$($info.lib)" `
+              "-O$($info.lib)" '-NSSystem;System.Win;Winapi;Vcl' "-N$outDir" "-E$outDir" @fastMMDefines `
+              (Join-Path $srcDir "$($test.testLibrary).dpr") 2>&1
+          } finally { Pop-Location }
+        }
+      }
 
       $built = Test-Path $exe
       if ($built -and $test.debugLibrary -and (-not (Test-Path $dllPath))) {
         $built = $false
         $buildOutput = $dllBuildOutput
       }
+      if ($built -and $test.testLibrary -and (-not (Test-Path $libraryPath))) {
+        $built = $false
+        $buildOutput = $libraryBuildOutputs[$test.testLibrary]
+      }
       if (-not $built) {
         Write-Host ("  {0,-50} BUILD FAILED" -f $label)
         $buildOutput | Select-Object -Last 5 | ForEach-Object { Write-Host "      $_" }
-        $results.Add([pscustomobject]@{ Compiler = $install.Name; Platform = $platform; Test = $label; Outcome = 'build failed' })
+        $results.Add([pscustomobject]@{ Compiler = $install.Name; Platform = $target; Test = $label; Outcome = 'build failed' })
         continue
       }
 
       if ($test.debugLibrary) { $testArgs = @($dllPath) + $testArgs }
+      if ($test.testLibrary) { $testArgs = @($libraryPath) + $testArgs }
       $run = Invoke-TestProgram $exe $testArgs $TimeoutSeconds
       $output = $run.Output
       $code = $run.ExitCode
@@ -377,16 +424,16 @@ foreach ($install in $selected) {
         Write-Host ("  {0,-50} TIMED OUT after {1} s" -f $label, $TimeoutSeconds)
         # The last lines show how far the test got before it hung.
         $output | Select-Object -Last 10 | ForEach-Object { Write-Host "      $_" }
-        $results.Add([pscustomobject]@{ Compiler = $install.Name; Platform = $platform; Test = $label; Outcome = 'timed out' })
+        $results.Add([pscustomobject]@{ Compiler = $install.Name; Platform = $target; Test = $label; Outcome = 'timed out' })
       } elseif ($code -eq 0) {
         $summary = ($output | Select-String -Pattern '^PASSED' | Select-Object -Last 1)
         Write-Host ("  {0,-50} ok    {1}" -f $label, $summary)
-        $results.Add([pscustomobject]@{ Compiler = $install.Name; Platform = $platform; Test = $label; Outcome = 'passed' })
+        $results.Add([pscustomobject]@{ Compiler = $install.Name; Platform = $target; Test = $label; Outcome = 'passed' })
       } else {
         Write-Host ("  {0,-50} FAILED (exit code {1})" -f $label, $code)
         # Show what failed, so a red run is diagnosable without rerunning it.
         $output | Select-String -Pattern 'FAIL' | ForEach-Object { Write-Host "      $_" }
-        $results.Add([pscustomobject]@{ Compiler = $install.Name; Platform = $platform; Test = $label; Outcome = "failed ($code)" })
+        $results.Add([pscustomobject]@{ Compiler = $install.Name; Platform = $target; Test = $label; Outcome = "failed ($code)" })
       }
     }
   }
