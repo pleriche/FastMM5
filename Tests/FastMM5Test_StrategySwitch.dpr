@@ -1,18 +1,23 @@
 {Changing the optimization strategy while other threads allocate.
 
  Only mmosOptimizeForSpeed switches small block arena affinity on, and only outside debug mode.  The strategy may be
- changed, and debug mode entered and left, by any thread at any time, so doing so switches affinity on and off under
- the feet of the other threads.  The main thread switches between the three strategies about every 100 microseconds,
- and enters or leaves debug mode on every 16th switch.  Meanwhile worker threads allocate, reallocate and free small
- and medium blocks with a size dependent fill pattern, and a spawner thread keeps starting short lived threads, which
- are assigned arenas (and counted) and end again.
+ changed, and debug mode entered and left, by any thread at any time, so doing so switches affinity on and off under the
+ feet of the other threads.  So may the number of small block arenas (FastMM_SetSmallBlockArenaCount), and raising it
+ sets up new arenas while other threads use the others.  The main thread switches between the three strategies about
+ every 100 microseconds, enters or leaves debug mode on every 16th switch, and changes the number of small block arenas
+ on every 8th:  It is raised one arena at a time to the maximum, and then dropped back to 1.  Meanwhile worker threads
+ allocate, reallocate and free small and medium blocks with a size dependent fill pattern, and a spawner thread keeps
+ starting short lived threads, which are assigned arenas (and counted) and end again.
 
  What is asserted:  The TLS slot that FastMM5 allocated when it was installed is kept while the strategy changes (it
  must not be given back, or other code in the process could take it).  The Pascal version has no TLS slot, so this
  holds trivially there.  In debug mode affinity is off, whatever the strategy:  Debug mode never frees small block
  spans, so a thread reuses the spans that another thread has emptied, instead of filling new ones in an arena of its
- own (FastMM5Test_DebugModeSpanReuse).  While the strategy and debug mode change, every block keeps its content, and
- the allocated byte count returns to where it started, within 64K in either direction.
+ own (FastMM5Test_DebugModeSpanReuse).  The default number of small block arenas is CFastMM_DefaultSmallBlockArenaCount,
+ and changing the strategy leaves the number as it is.  FastMM_SetSmallBlockArenaCount limits the number to the range 1
+ to CFastMM_MaxSmallBlockArenaCount, and FastMM_GetSmallBlockArenaCount returns the number that was set.  While the
+ strategy, debug mode and the number of small block arenas change, every block keeps its content, and the allocated byte
+ count returns to where it started, within 64K in either direction.
 
  Parameters:  DurationMilliseconds WorkerThreads
  Defaults:    5000 8}
@@ -34,6 +39,8 @@ const
     (mmosOptimizeForSpeed, mmosBalanced, mmosOptimizeForLowMemoryUsage);
   {Debug mode is entered or left on every CDebugModeSwitchInterval'th strategy switch.}
   CDebugModeSwitchInterval = 16;
+  {The number of small block arenas is changed on every CArenaCountChangeInterval'th strategy switch.}
+  CArenaCountChangeInterval = 8;
 
 var
   GStop: Integer;
@@ -191,16 +198,20 @@ begin
   TlsFree(Result);
 end;
 
-{Switches between the three strategies until the time is up, waiting about 100 microseconds after each switch, and
- enters or leaves debug mode on every CDebugModeSwitchInterval'th switch.  Debug mode is left at the end.  Returns the
- number of strategy switches, and the number of times debug mode was entered in ADebugModeEntries.}
-function SwitchStrategies(ADurationMilliseconds: Integer; var ADebugModeEntries: Integer): Integer;
+{Switches between the three strategies until the time is up, waiting about 100 microseconds after each switch.  Enters
+ or leaves debug mode on every CDebugModeSwitchInterval'th switch, and changes the number of small block arenas on every
+ CArenaCountChangeInterval'th:  1, 2, and so on up to the maximum, and then 1 again.  Debug mode is left at the end, but
+ the strategy and the number of arenas are left as they are.  Returns the number of strategy switches, the number of
+ times debug mode was entered in ADebugModeEntries, and the number of times the number of arenas was changed in
+ AArenaCountChanges.}
+function SwitchStrategies(ADurationMilliseconds: Integer; var ADebugModeEntries, AArenaCountChanges: Integer): Integer;
 var
   LFrequency, LStart, LWaitStart, LNow: Int64;
   LInDebugMode: Boolean;
 begin
   Result := 0;
   ADebugModeEntries := 0;
+  AArenaCountChanges := 0;
   LInDebugMode := False;
   QueryPerformanceFrequency(LFrequency);
   QueryPerformanceCounter(LStart);
@@ -218,6 +229,11 @@ begin
       end;
       LInDebugMode := not LInDebugMode;
     end;
+    if Result mod CArenaCountChangeInterval = 0 then
+    begin
+      FastMM_SetSmallBlockArenaCount(1 + AArenaCountChanges mod CFastMM_MaxSmallBlockArenaCount);
+      Inc(AArenaCountChanges);
+    end;
     QueryPerformanceCounter(LWaitStart);
     repeat
       QueryPerformanceCounter(LNow);
@@ -230,9 +246,10 @@ end;
 var
   GThreads: array[0..CMaxWorkerThreads] of THandle;
   GThreadId: Cardinal;
-  i, GWorkerCount, GDurationMilliseconds, GSwitches, GDebugModeEntries: Integer;
+  i, GWorkerCount, GDurationMilliseconds, GSwitches, GDebugModeEntries, GArenaCountChanges: Integer;
   GTotalBlocksHandled: Int64;
   GInitialStrategy: TFastMM_MemoryManagerOptimizationStrategy;
+  GInitialArenaCount: Integer;
   GLowestFreeTlsIndex: Cardinal;
   GUsageBefore, GUsageAfter: TFastMM_UsageSummary;
 
@@ -248,6 +265,7 @@ begin
   {The threads are started with CreateThread, which does not set this flag.}
   IsMultiThread := True;
   GInitialStrategy := FastMM_GetCurrentOptimizationStrategy;
+  GInitialArenaCount := FastMM_GetSmallBlockArenaCount;
 
   Section('The TLS slot is kept while the strategy changes');
   GLowestFreeTlsIndex := LowestFreeTlsIndex;
@@ -263,6 +281,25 @@ begin
   Check(FastMM_ExitDebugMode, 'FastMM_ExitDebugMode succeeds');
   FastMM_SetOptimizationStrategy(GInitialStrategy);
 
+  Section('The number of small block arenas');
+  Info(Format('%d small block arenas', [GInitialArenaCount]));
+  CheckEqualsInt(CFastMM_DefaultSmallBlockArenaCount, GInitialArenaCount,
+    'the default number of arenas is CFastMM_DefaultSmallBlockArenaCount');
+  FastMM_SetSmallBlockArenaCount(0);
+  CheckEqualsInt(1, FastMM_GetSmallBlockArenaCount, 'a count of 0 is limited to 1');
+  FastMM_SetSmallBlockArenaCount(CFastMM_MaxSmallBlockArenaCount + 1);
+  CheckEqualsInt(CFastMM_MaxSmallBlockArenaCount, FastMM_GetSmallBlockArenaCount,
+    'a count above the maximum is limited to the maximum');
+  FastMM_SetSmallBlockArenaCount(5);
+  CheckEqualsInt(5, FastMM_GetSmallBlockArenaCount, 'a count within the limits is set as it is');
+  for i := 0 to 2 do
+  begin
+    FastMM_SetOptimizationStrategy(CStrategies[i]);
+    CheckEqualsInt(5, FastMM_GetSmallBlockArenaCount, 'changing the strategy leaves the count as it is');
+  end;
+  FastMM_SetOptimizationStrategy(GInitialStrategy);
+  FastMM_SetSmallBlockArenaCount(GInitialArenaCount);
+
   Section('Switching the strategy while other threads allocate');
   FastMM_ProcessAllPendingFrees;
   GUsageBefore := FastMM_GetUsageSummary;
@@ -273,8 +310,9 @@ begin
     GThreads[i] := CreateThread(nil, 0, @WorkerThread, Pointer(i + 1), 0, GThreadId);
   GThreads[GWorkerCount] := CreateThread(nil, 0, @SpawnerThread, nil, 0, GThreadId);
 
-  GSwitches := SwitchStrategies(GDurationMilliseconds, GDebugModeEntries);
+  GSwitches := SwitchStrategies(GDurationMilliseconds, GDebugModeEntries, GArenaCountChanges);
   FastMM_SetOptimizationStrategy(GInitialStrategy);
+  FastMM_SetSmallBlockArenaCount(GInitialArenaCount);
 
   InterlockedExchange(GStop, 1);
   GTotalBlocksHandled := 0;
@@ -286,10 +324,12 @@ begin
       Inc(GTotalBlocksHandled, GBlocksHandled[i]);
   end;
 
-  Info(Format('%d strategy switches, %d times into debug mode, %d blocks handled, %d short lived threads',
-    [GSwitches, GDebugModeEntries, GTotalBlocksHandled, GShortLivedThreads]));
+  Info(Format('%d strategy switches, %d times into debug mode, %d arena count changes, %d blocks handled, '
+    + '%d short lived threads', [GSwitches, GDebugModeEntries, GArenaCountChanges, GTotalBlocksHandled,
+    GShortLivedThreads]));
   Check(GSwitches > 100, 'the strategy was switched many times');
   Check(GDebugModeEntries > 1, 'debug mode was entered and left repeatedly');
+  Check(GArenaCountChanges > 1, 'the number of small block arenas was changed repeatedly');
   Check(not FastMM_DebugModeActive, 'debug mode was left at the end');
   Check(GShortLivedThreads > 0, 'short lived threads came and went');
   CheckEqualsInt(0, GContentErrors, 'every block kept its content');

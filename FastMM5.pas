@@ -68,11 +68,12 @@ Usage Instructions:
 
   The optimization strategy of the memory manager may be tuned via FastMM_SetOptimizationStrategy.  It can be set to
   favour performance, low memory usage, or a blend of both.  The default strategy is to favour performance.  When
-  optimizing for performance small block arena affinity is switched on, except in debug mode:  Every thread has a small
-  block arena of its own, so that threads do not contend for the same small block managers.  On its first small block
-  allocation a thread is assigned the arena with the fewest live threads, and it tries that arena first for every small
-  block it allocates.  With the other strategies, and in debug mode, every thread tries arena 0 first, and the other
-  arenas in turn.
+  optimizing for performance small block arena affinity is switched on, except in debug mode:  Every thread is assigned
+  a small block arena, so that threads do not contend for the same small block managers, and threads only share an arena
+  when there are more live threads than arenas (see FastMM_SetSmallBlockArenaCount).  On its first small block
+  allocation a thread is assigned the arena with the fewest live threads (the lowest numbered of them, so that threads
+  that come and go keep reusing the same few arenas).  It allocates its small blocks there, and only uses another arena
+  while its own is busy.  With the other strategies, and in debug mode, every thread tries arena 0 first.
 
   The following conditional defines are supported:
     FastMM_FullDebugMode (or FullDebugMode) - If defined then FastMM_EnterDebugMode will be called on startup so that
@@ -104,8 +105,10 @@ Usage Instructions:
     bit, since 16 bytes is already the minimum alignment.
 
     FastMM_5Arenas, FastMM_6Arenas .. FastMM_16Arenas - Increases the number of arenas from the default values (8 small,
-    4 medium and 8 large block arenas).  See the notes for the CFastMM_SmallBlockArenaCount constant for guidance on the
-    appropriate number of arenas.
+    4 medium and 8 large block arenas).  For small blocks this is the default number of arenas
+    (CFastMM_DefaultSmallBlockArenaCount), whatever the optimization strategy.  It may be changed with
+    FastMM_SetSmallBlockArenaCount.  See the notes for the CFastMM_DefaultSmallBlockArenaCount constant for guidance on
+    the appropriate number of arenas.
 
     FastMM_DisableAutomaticInstall - Disables automatic installation of FastMM as the memory manager.  If defined then
     FastMM_Initialize should be called from application code in order to install FastMM, and FastMM_Finalize to
@@ -245,63 +248,70 @@ const
   you suspect that thread contention may be dragging down performance, inspect the FastMM_...BlockThreadContentionCount
   variables - if their numbers are high then an increase in the number of arenas will reduce thread contention.  When
   the optimization strategy is mmosOptimizeForSpeed small block arena affinity is switched on, except in debug mode (see
-  FastMM_GetMem):  Every thread has a small block arena of its own, so small blocks are allocated without contention by
-  as many threads at a time as there are small block arenas.  Threads share arenas when there are more of them, even if
-  the contention counts stay low.}
+  FastMM_GetMem):  Every thread is assigned a small block arena, so small blocks are allocated without contention by as
+  many threads at a time as there are small block arenas.  Threads share arenas when there are more of them, even if the
+  contention counts stay low, and threads that share an arena slow each other down a great deal:  An application in
+  which more threads allocate at the same time should raise the number of small block arenas, for example to the number
+  of logical CPUs (System.CPUCount).  CFastMM_DefaultSmallBlockArenaCount is the default number of small block arenas,
+  whatever the optimization strategy, and the number may be changed at any time with FastMM_SetSmallBlockArenaCount.}
 {$if defined(FastMM_16Arenas)}
-  CFastMM_SmallBlockArenaCount = 16;
+  CFastMM_DefaultSmallBlockArenaCount = 16;
   CFastMM_MediumBlockArenaCount = 16;
   CFastMM_LargeBlockArenaCount = 16;
 {$elseif defined(FastMM_15Arenas)}
-  CFastMM_SmallBlockArenaCount = 15;
+  CFastMM_DefaultSmallBlockArenaCount = 15;
   CFastMM_MediumBlockArenaCount = 15;
   CFastMM_LargeBlockArenaCount = 15;
 {$elseif defined(FastMM_14Arenas)}
-  CFastMM_SmallBlockArenaCount = 14;
+  CFastMM_DefaultSmallBlockArenaCount = 14;
   CFastMM_MediumBlockArenaCount = 14;
   CFastMM_LargeBlockArenaCount = 14;
 {$elseif defined(FastMM_13Arenas)}
-  CFastMM_SmallBlockArenaCount = 13;
+  CFastMM_DefaultSmallBlockArenaCount = 13;
   CFastMM_MediumBlockArenaCount = 13;
   CFastMM_LargeBlockArenaCount = 13;
 {$elseif defined(FastMM_12Arenas)}
-  CFastMM_SmallBlockArenaCount = 12;
+  CFastMM_DefaultSmallBlockArenaCount = 12;
   CFastMM_MediumBlockArenaCount = 12;
   CFastMM_LargeBlockArenaCount = 12;
 {$elseif defined(FastMM_11Arenas)}
-  CFastMM_SmallBlockArenaCount = 11;
+  CFastMM_DefaultSmallBlockArenaCount = 11;
   CFastMM_MediumBlockArenaCount = 11;
   CFastMM_LargeBlockArenaCount = 11;
 {$elseif defined(FastMM_10Arenas)}
-  CFastMM_SmallBlockArenaCount = 10;
+  CFastMM_DefaultSmallBlockArenaCount = 10;
   CFastMM_MediumBlockArenaCount = 10;
   CFastMM_LargeBlockArenaCount = 10;
 {$elseif defined(FastMM_9Arenas)}
-  CFastMM_SmallBlockArenaCount = 9;
+  CFastMM_DefaultSmallBlockArenaCount = 9;
   CFastMM_MediumBlockArenaCount = 9;
   CFastMM_LargeBlockArenaCount = 9;
 {$elseif defined(FastMM_8Arenas)}
-  CFastMM_SmallBlockArenaCount = 8;
+  CFastMM_DefaultSmallBlockArenaCount = 8;
   CFastMM_MediumBlockArenaCount = 8;
   CFastMM_LargeBlockArenaCount = 8;
 {$elseif defined(FastMM_7Arenas)}
-  CFastMM_SmallBlockArenaCount = 8;
+  CFastMM_DefaultSmallBlockArenaCount = 8;
   CFastMM_MediumBlockArenaCount = 7;
   CFastMM_LargeBlockArenaCount = 8;
 {$elseif defined(FastMM_6Arenas)}
-  CFastMM_SmallBlockArenaCount = 8;
+  CFastMM_DefaultSmallBlockArenaCount = 8;
   CFastMM_MediumBlockArenaCount = 6;
   CFastMM_LargeBlockArenaCount = 8;
 {$elseif defined(FastMM_5Arenas)}
-  CFastMM_SmallBlockArenaCount = 8;
+  CFastMM_DefaultSmallBlockArenaCount = 8;
   CFastMM_MediumBlockArenaCount = 5;
   CFastMM_LargeBlockArenaCount = 8;
 {$else}
   {Default values - typically performs fine up to 8 simultaneous threads.}
-  CFastMM_SmallBlockArenaCount = 8;
+  CFastMM_DefaultSmallBlockArenaCount = 8;
   CFastMM_MediumBlockArenaCount = 4;
   CFastMM_LargeBlockArenaCount = 8;
 {$endif}
+
+  {The most small block arenas there can be (see FastMM_SetSmallBlockArenaCount).  The managers of this many arenas are
+  declared, but only those of the arenas that are set up are written to, so the rest never take up physical memory.}
+  CFastMM_MaxSmallBlockArenaCount = 64;
 
   {The default name of the debug support library.  Windows on ARM (Arm64EC) applications can load the x64 library, but
   its stack tracing assumes x64 code, so they need a library of their own.}
@@ -685,10 +695,25 @@ function FastMM_GetInstallationState: TFastMM_MemoryManagerInstallationState;
 
 {Gets/sets the optimization strategy for the memory manager.  FastMM can be optimized for maximum performance, low
 memory usage or a blend of the two.  The default is mmosOptimizeForSpeed.  Only mmosOptimizeForSpeed switches small
-block arena affinity on, which gives every thread a small block arena of its own (see the notes at the top of this
-unit), except while debug mode is active.  The strategy may be changed at any time.}
+block arena affinity on, which assigns every thread a small block arena (see the notes at the top of this unit), except
+while debug mode is active.  The strategy may be changed at any time.  Changing it does not change the number of small
+block arenas (see FastMM_SetSmallBlockArenaCount).}
 procedure FastMM_SetOptimizationStrategy(AStrategy: TFastMM_MemoryManagerOptimizationStrategy);
 function FastMM_GetCurrentOptimizationStrategy: TFastMM_MemoryManagerOptimizationStrategy;
+
+{Gets/sets the number of small block arenas.  ACount is limited to the range 1 to CFastMM_MaxSmallBlockArenaCount, and
+the default is CFastMM_DefaultSmallBlockArenaCount.  The number does not depend on the optimization strategy:  An
+application that changes the strategy may want to change the number too.  The number may be changed at any time.
+
+With mmosOptimizeForSpeed small block arena affinity is switched on, except in debug mode:  On its first small block
+allocation a thread is assigned the arena with the fewest live threads, so threads only share arenas when there are more
+of them than arenas.  Threads that allocate at the same time from the same arena slow each other down considerably, so
+an application in which more threads than arenas allocate at the same time should raise the number, for example to the
+number of logical CPUs (System.CPUCount).  Threads that already have an arena beyond ACount keep it, so lowering the
+number of arenas only takes full effect when those threads end.  With the other strategies, and in debug mode, every
+thread starts at arena 0, and uses the others when arena 0 is busy or out of blocks.}
+procedure FastMM_SetSmallBlockArenaCount(ACount: Integer);
+function FastMM_GetSmallBlockArenaCount: Integer;
 
 {Call FastMM_EnterMinimumAddressAlignment to request that all subsequent allocated blocks are aligned to the specified
 minimum.  Call FastMM_ExitMinimumAddressAlignment to rescind a prior request.  Requests for coarser alignments have
@@ -856,7 +881,8 @@ var
   to relinquish the thread's timeslice during a GetMem or ReallocMem call. (FreeMem frees can always be deferred, so
   will never cause a thread contention).  If these numbers are excessively high then it is an indication that the number
   of small, medium and/or large block arenas are insufficient for the number of application threads and should be
-  increased.  (The CFastMM_SmallBlockArenaCount, CFastMM_MediumBlockArenaCount and CFastMM_LargeBlockArenaCount constants.)}
+  increased.  (FastMM_SetSmallBlockArenaCount, and the CFastMM_DefaultSmallBlockArenaCount,
+  CFastMM_MediumBlockArenaCount and CFastMM_LargeBlockArenaCount constants.)}
   FastMM_SmallBlockThreadContentionCount: Cardinal;
   FastMM_MediumBlockThreadContentionCount: Cardinal;
   FastMM_LargeBlockThreadContentionCount: Cardinal;
@@ -1233,7 +1259,7 @@ const
   protection is set at the page level.}
   CVirtualMemoryPageSize = 4096;
 
-  CCopyrightMessage: PAnsiChar = 'FastMM (c) 2004 - 2021 Pierre le Riche';
+  CCopyrightMessage: PAnsiChar = 'FastMM (c) 2004 - 2026 Pierre le Riche';
 
 type
 
@@ -1336,7 +1362,7 @@ type
   TSmallBlockArena = array[0..CSmallBlockTypeCount - 1] of TSmallBlockManager;
   PSmallBlockArena = ^TSmallBlockArena;
 
-  TSmallBlockArenas = array[0..CFastMM_SmallBlockArenaCount - 1] of TSmallBlockArena;
+  TSmallBlockArenas = array[0..CFastMM_MaxSmallBlockArenaCount - 1] of TSmallBlockArena;
 
   {This is always 64 bytes in size in order to ensure proper alignment of small blocks under all circumstances.}
   TSmallBlockSpanHeader = packed record
@@ -1809,6 +1835,26 @@ var
   aligned on a 64-byte (cache line) boundary in order to prevent false dependencies between adjacent small block
   managers (RSP-28144).}
   SmallBlockManagers: TSmallBlockArenas;
+  {The number of small block arenas (see FastMM_SetSmallBlockArenaCount).  While small block arena affinity is switched
+  on, new threads are given one of the first SmallBlockArenaCount arenas.  New spans are only allocated in those arenas,
+  except by a thread whose own arena is beyond them:  The number may be lowered, so a thread may have an arena beyond
+  it.}
+  SmallBlockArenaCount: Integer;
+  {The number of small block arenas that have been set up:  Arenas are set up when the number of arenas is raised to
+  include them (see FastMM_SetSmallBlockArenaCount), and never taken away, so this only grows.  These are the arenas
+  that are searched for an available block before a new span is allocated while small block arena affinity is switched
+  off, and the ones that are walked.}
+  SmallBlockArenasSetUp: Integer;
+  {The address just past the last small block arena that has been set up, for wrapping around from the last arena to
+  the first while searching for an available block.  It only grows, and may be raised at any time by another thread, so
+  it must be read once for both the comparison and the wrap around:  An end that grew in between could take the manager
+  below arena 0.}
+  SmallBlockArenasEnd: NativeUInt;
+  {The address just past the first SmallBlockArenaCount small block arenas, the arenas in which new spans are
+  allocated.  It may be raised or lowered at any time by another thread, so it must be read once for both the
+  comparison and the wrap around (see SmallBlockArenasEnd).  A thread may start beyond it (in an arena of its own that
+  was given to it before the number was lowered), so a wrap around may have to be repeated to get below it.}
+  SmallBlockArenasInUseEnd: NativeUInt;
 
 {$ifdef PurePascal}
   {True while small block arena affinity is switched on (see FastMM_GetMem):  The slots are allocated, the optimization
@@ -1822,24 +1868,22 @@ var
   variable, the value that is tested is the value that is used.  The slot holds a pointer to the small block arena of
   each thread, and nil until the first small block allocation by the thread.}
   CurrentSmallBlockArenaAffinityTLSIndex: Cardinal = CNoSmallBlockArenaAffinityTLSIndex;
-  {The TLS slot that is reserved for small block arena affinity while FastMM is installed, whatever the optimization
-  strategy (see AllocateSmallBlockArenaAffinitySlots), or CNoSmallBlockArenaAffinityTLSIndex if FastMM is not
-  installed, or every TLS slot in the TEB was taken.}
+  {The TLS slot that is reserved for small block arena affinity while the slots are allocated, whatever the optimization
+  strategy (see AllocateSmallBlockArenaAffinitySlots), and otherwise CNoSmallBlockArenaAffinityTLSIndex.}
   ReservedSmallBlockArenaAffinityTLSIndex: Cardinal = CNoSmallBlockArenaAffinityTLSIndex;
 {$endif}
-  {True while the slots for small block arena affinity are allocated, which is while FastMM is installed (unless no
-  TLS slot in the TEB was free).}
+  {True while the slots for small block arena affinity are allocated (see AllocateSmallBlockArenaAffinitySlots).}
   SmallBlockArenaAffinitySlotsAllocated: Boolean;
   {The index of the fiber local storage (FLS) slot that is used to notice when a thread that was assigned a small
   block arena ends, or CNoSmallBlockArenaFLSIndex if there is none.  The slot of a thread holds its arena, and Windows
   calls SmallBlockArenaThreadEnded with it when the thread ends.}
   SmallBlockArenaFLSIndex: Cardinal = CNoSmallBlockArenaFLSIndex;
-  {The number of live threads that have been assigned each small block arena.  A thread is only counted if its end
-  will be noticed.  New threads are assigned the arena with the fewest threads.}
-  SmallBlockArenaThreadCounts: array[0..CFastMM_SmallBlockArenaCount - 1] of Integer;
-  {Incremented for every thread that is assigned a small block arena.  The new value modulo the number of arenas is
-  where the search for the arena with the fewest threads starts, so arenas with equal numbers of threads are assigned
-  in turn, starting at arena 0.}
+  {The number of live threads that have been assigned each small block arena.  A thread is only counted if its end will
+  be noticed.  New threads are assigned the lowest numbered of the arenas with the fewest threads.}
+  SmallBlockArenaThreadCounts: array[0..CFastMM_MaxSmallBlockArenaCount - 1] of Integer;
+  {Without an FLS slot thread ends are not noticed, so the numbers of live threads are not known, and the arenas are
+  assigned in turn instead:  This is incremented for every thread that is assigned a small block arena, and the new
+  value modulo the number of arenas is the arena it is assigned, starting at arena 0.}
   SmallBlockArenaAffinityCounter: Integer = -1;
 
   {The default size of new medium block spans.  Must be a multiple of 64K and may not exceed CMaximumMediumBlockSpanSize.}
@@ -1902,8 +1946,9 @@ var
   DebugMode_StackTrace_EntryCount: Byte;
 
   {A lock that allows switching the memory manager methods between e.g. debug and normal mode in a thread safe manager.
-  Changes to the optimization strategy and to the small block arena affinity slots are made under this lock too (see
-  FastMM_SetOptimizationStrategy and AllocateSmallBlockArenaAffinitySlots).}
+  Changes to the optimization strategy, the number of small block arenas and the small block arena affinity slots are
+  made under this lock too (see FastMM_SetOptimizationStrategy, FastMM_SetSmallBlockArenaCount and
+  AllocateSmallBlockArenaAffinitySlots).}
   SetMemoryManagerLock: TSimpleLock;
 
   {The memory manager that was in place before this memory manager was installed.}
@@ -7559,13 +7604,21 @@ begin
 {$endif}
 end;
 
-{Tries to allocate a small block through the given small block manager.  If small block arena affinity is switched on
-(see FastMM_GetMem), the manager is in the thread's own arena.  If the manager is locked, then the corresponding
-managers in the other arenas are also tried, in order from that arena, wrapping around from the last arena to the first.
-If the manager is merely out of blocks, a new span is allocated in it, instead of taking blocks from another thread's
-arena:  A thread that does that keeps coming back to the other arena on later allocations, and frees its blocks there.
-If affinity is switched off, the manager is in arena 0, and before a new span is allocated the other arenas are searched
-for an available block too.}
+{Tries to allocate a small block through the given small block manager:  The manager in the thread's own arena while
+small block arena affinity is switched on (see FastMM_GetMem), and the one in arena 0 while it is switched off.  The
+first attempt only takes a block that is already available, without waiting for a lock:  While affinity is on only the
+starting arena is tried, and while it is off every arena that has been set up is tried in turn.  The second attempt
+locks the manager in the starting arena, or if that is locked, the next unlocked one in the first SmallBlockArenaCount
+arenas (see FastMM_SetSmallBlockArenaCount), wrapping around from the last of them to the first.  It takes a block from
+that manager, or allocates a new span in it if it has none.  If the managers are all locked, the thread yields and
+starts again.
+
+So while affinity is on, a thread whose own arena is merely out of blocks allocates a new span in it, instead of taking
+blocks from other arenas:  Its own arena would otherwise stay empty, so it would keep coming back to the other arenas on
+later allocations, and free its blocks there.  New spans are only allocated in the first SmallBlockArenaCount arenas,
+and in a thread's own arena:  The arenas beyond them, which were set up before the number was lowered, do not grow.
+Their free blocks are reused by the threads that have them as their own arena, and while affinity is off by every
+thread, so they empty as their blocks are freed.}
 function FastMM_GetMem_GetSmallBlock(APSmallBlockManager: PSmallBlockManager): Pointer;
 {$ifdef X86ASM}
 asm
@@ -7629,19 +7682,23 @@ asm
   cmp dword ptr CurrentSmallBlockArenaAffinityTLSIndex, CTEBTLSSlotCount
   jb @Attempt2Start
 
-  {Otherwise the search started at arena 0:  Is this the last arena?  If not, try the next one.}
-  cmp eax, offset SmallBlockManagers + CSmallBlockManagerSize * CSmallBlockTypeCount * (CFastMM_SmallBlockArenaCount - 1)
-  jnb @Attempt1AllArenasTried
+  {Otherwise the search started at arena 0:  Try the next arena, if this was not the last one.  The end of the arenas
+  is read once (see SmallBlockArenasEnd).}
   add eax, CSmallBlockManagerSize * CSmallBlockTypeCount
-  jmp @Attempt1
-@Attempt1AllArenasTried:
-  {Go back to the corresponding manager in arena 0}
-  sub eax, CSmallBlockManagerSize * CSmallBlockTypeCount * (CFastMM_SmallBlockArenaCount - 1)
+  mov edx, SmallBlockArenasEnd
+  cmp eax, edx
+  jb @Attempt1
+  {All the arenas have been tried:  Go back to the corresponding manager in arena 0.}
+  sub eax, edx
+  add eax, offset SmallBlockManagers
 
 @Attempt2Start:
   {--------------Attempt 2--------------
   Lock the first unlocked arena, starting at the starting arena, and try again.  During the second attempt a new
-  sequential feed span will be allocated if there are no available blocks in the arena.
+  sequential feed span will be allocated if there are no available blocks in the arena.  Only the first
+  SmallBlockArenaCount arenas (and the starting arena) are tried, so that new spans are only allocated in those arenas,
+  and in a thread's own arena:  Arenas beyond them are only used up, by the first attempt while affinity is switched
+  off, and as their blocks are freed.
 
   Try to obtain a block in this sequence:
     1) The pending free list
@@ -7651,7 +7708,7 @@ asm
 
   ch counts down the arenas that are still to be tried.  Only cl is used for locking.}
 
-  mov ch, CFastMM_SmallBlockArenaCount
+  mov ch, byte ptr SmallBlockArenaCount
 @Attempt2Loop:
 
   {Try to lock the manager}
@@ -7689,17 +7746,22 @@ asm
   jmp FastMM_GetMem_GetSmallBlock_AllocateNewSequentialFeedSpanAndUnlockArena;
 
 @Attempt2ManagerAlreadyLocked:
-  {Try the next arena, wrapping around from the last arena to the first.  Once all the arenas have been tried, this is
-  the manager in the starting arena again.}
+  {Try the next arena, wrapping around from the last of the first SmallBlockArenaCount arenas to the first.  The end is
+  read once (see SmallBlockArenasInUseEnd).  Once all the arenas have been tried, this is the manager in the starting
+  arena again, unless the starting arena is beyond the others or their number changed.}
   add eax, CSmallBlockManagerSize * CSmallBlockTypeCount
-  cmp eax, offset SmallBlockManagers + CSmallBlockManagerSize * CSmallBlockTypeCount * CFastMM_SmallBlockArenaCount
+  mov edx, SmallBlockArenasInUseEnd
+@Attempt2WrapAround:
+  cmp eax, edx
   jb @Attempt2ArenaInRange
-  sub eax, CSmallBlockManagerSize * CSmallBlockTypeCount * CFastMM_SmallBlockArenaCount
+  sub eax, edx
+  add eax, offset SmallBlockManagers
+  jmp @Attempt2WrapAround
 @Attempt2ArenaInRange:
   dec ch
   jnz @Attempt2Loop
 
-  {All arenas are currently locked:  Back off and start again at the starting arena}
+  {All arenas are currently locked:  Back off and start again}
   push eax
   call LogSmallBlockThreadContentionAndYieldToOtherThread
   pop eax
@@ -7707,6 +7769,8 @@ asm
 {$else}
 var
   LPStartingSmallBlockManager: PSmallBlockManager;
+  LArenasEnd: NativeUInt;
+  LArenasToTry: Integer;
 begin
   LPStartingSmallBlockManager := APSmallBlockManager;
   while True do
@@ -7770,10 +7834,10 @@ begin
 
       {Otherwise move on to the next arena, wrapping around from the last arena to the first.  Once all the arenas have
       been tried, this is the manager in the starting arena again.}
-      if NativeUInt(APSmallBlockManager) < NativeUInt(@SmallBlockManagers[CFastMM_SmallBlockArenaCount - 1]) then
-        Inc(APSmallBlockManager, CSmallBlockTypeCount)
-      else
-        Dec(APSmallBlockManager, CSmallBlockTypeCount * (CFastMM_SmallBlockArenaCount - 1));
+      Inc(APSmallBlockManager, CSmallBlockTypeCount);
+      LArenasEnd := SmallBlockArenasEnd;
+      if NativeUInt(APSmallBlockManager) >= LArenasEnd then
+        APSmallBlockManager := Pointer(NativeUInt(APSmallBlockManager) - LArenasEnd + NativeUInt(@SmallBlockManagers));
       if APSmallBlockManager = LPStartingSmallBlockManager then
         Break;
 
@@ -7781,7 +7845,10 @@ begin
 
     {--------------Attempt 2--------------
     Lock the first unlocked arena, starting at the starting arena, and try again.  During the second attempt a new
-    sequential feed span will be allocated if there are no available blocks in the arena.
+    sequential feed span will be allocated if there are no available blocks in the arena.  Only the first
+    SmallBlockArenaCount arenas (and the starting arena) are tried, so that new spans are only allocated in those
+    arenas, and in a thread's own arena:  Arenas beyond them are only used up, by the first attempt while affinity is
+    switched off, and as their blocks are freed.
 
     Try to obtain a block in this sequence:
       1) The pending free list
@@ -7789,6 +7856,7 @@ begin
       3) From the sequential feed span
       4) By allocating a new sequential feed span and splitting off a block from it}
 
+    LArenasToTry := SmallBlockArenaCount;
     while True do
     begin
 
@@ -7820,12 +7888,14 @@ begin
 
       end;
 
-      {Try the next small block arena, wrapping around from the last arena to the first.}
-      if NativeUInt(APSmallBlockManager) < NativeUInt(@SmallBlockManagers[CFastMM_SmallBlockArenaCount - 1]) then
-        Inc(APSmallBlockManager, CSmallBlockTypeCount)
-      else
-        Dec(APSmallBlockManager, CSmallBlockTypeCount * (CFastMM_SmallBlockArenaCount - 1));
-      if APSmallBlockManager = LPStartingSmallBlockManager then
+      {Try the next small block arena, wrapping around from the last of the first SmallBlockArenaCount arenas to the
+      first.  The end is read once (see SmallBlockArenasInUseEnd).}
+      Inc(APSmallBlockManager, CSmallBlockTypeCount);
+      LArenasEnd := SmallBlockArenasInUseEnd;
+      while NativeUInt(APSmallBlockManager) >= LArenasEnd do
+        APSmallBlockManager := Pointer(NativeUInt(APSmallBlockManager) - LArenasEnd + NativeUInt(@SmallBlockManagers));
+      Dec(LArenasToTry);
+      if LArenasToTry = 0 then
         Break;
     end;
 
@@ -7833,6 +7903,7 @@ begin
     All arenas are currently locked:  Back off and start again at the starting arena}
 
     LogSmallBlockThreadContentionAndYieldToOtherThread;
+    APSmallBlockManager := LPStartingSmallBlockManager;
 
   end;
 {$endif}
@@ -7842,17 +7913,23 @@ end;
 Small block arena affinity
 
 While the optimization strategy is mmosOptimizeForSpeed, small block arena affinity is switched on (except in debug
-mode):  Every thread has a small block arena of its own, so that threads do not contend for the same small block
-managers (and their cache lines).  On its first small block allocation a thread is assigned the arena with the fewest
-live threads, and it tries that arena first for every small block it allocates.  The assembler versions of FastMM_GetMem
-keep a pointer to the thread's arena in a TLS slot, which they read directly from the TEB.  The Pascal version keeps it
-in a threadvar.  An FLS slot is used to notice when a thread ends, so that its arena's count can be decremented.
+mode):  Every thread is assigned a small block arena, so that threads do not contend for the same small block managers
+(and their cache lines), and threads only share an arena when there are more live threads than arenas.  On its first
+small block allocation a thread is assigned the one of the first SmallBlockArenaCount arenas with the fewest live
+threads, the lowest numbered of them, and it allocates its small blocks there:  When its arena is out of blocks a new
+span is allocated in it, and another arena is only used while its own is locked (see FastMM_GetMem_GetSmallBlock).
+Threads that come and go thus keep reusing the same few arenas:  The free blocks that ended threads left behind in their
+arenas are reused, and the arenas that are not needed are left alone.  The assembler versions of FastMM_GetMem keep a
+pointer to the thread's arena in a TLS slot, which they read directly from the TEB.  The Pascal version keeps it in a
+threadvar.  An FLS slot is used to notice when a thread ends, so that its arena's count can be decremented.  Without an
+FLS slot the numbers of live threads are not known, and the arenas are assigned in turn instead.
 
-The slots are allocated when FastMM is installed, and kept until it is uninstalled.  Affinity is switched on while the
-optimization strategy is mmosOptimizeForSpeed and debug mode is off (see UpdateSmallBlockArenaAffinity).  While it is
-switched off every thread starts at arena 0, and searches the other arenas in turn, as it did before there was arena
-affinity.  When affinity is switched off and on again, threads resume the arenas they had before, and stay counted in
-the meantime.
+The slots are allocated when FastMM is installed, and kept until it is uninstalled or finalized, or switches to a shared
+memory manager (see AllocateSmallBlockArenaAffinitySlots).  Affinity is switched on while the optimization strategy is
+mmosOptimizeForSpeed and debug mode is off (see UpdateSmallBlockArenaAffinity), provided that the assembler versions got
+a TLS slot they can read from the TEB.  While it is switched off every thread starts at arena 0, and searches the other
+arenas in turn, as it did before there was arena affinity.  When affinity is switched off and on again, threads resume
+the arenas they had before, and stay counted in the meantime.
 ---------------------------------------------------------------------------------------------------------------------}
 
 {The fiber local storage functions.  They are looked up at runtime by BindFLSFunctions instead of being imported:  The
@@ -7900,13 +7977,14 @@ var
   LArenaIndex: NativeUInt;
 begin
   LArenaIndex := (NativeUInt(AData) - NativeUInt(@SmallBlockManagers)) div SizeOf(TSmallBlockArena);
-  if LArenaIndex < CFastMM_SmallBlockArenaCount then
+  if LArenaIndex < CFastMM_MaxSmallBlockArenaCount then
     AtomicDecrement(SmallBlockArenaThreadCounts[LArenaIndex]);
 end;
 
 {Allocates the slots used for small block arena affinity, when FastMM is installed.  They are kept until it is
-uninstalled, whatever the optimization strategy:  Other code in the process could take a slot that was freed, and a slot
-that is allocated later is less likely to be one of the TLS slots in the TEB.  Affinity is switched on and off by
+uninstalled or finalized, or switches to a shared memory manager (see FreeSmallBlockArenaAffinitySlots), whatever the
+optimization strategy:  Other code in the process could take a slot that was freed, and a slot that is allocated later
+is less likely to be one of the TLS slots in the TEB.  Affinity is switched on and off by
 SetSmallBlockArenaAffinityActive.
 
 For the assembler versions of FastMM_GetMem there is a TLS slot that holds the arena of each thread.  Only the TLS slots
@@ -7962,9 +8040,11 @@ begin
 {$endif}
 end;
 
-{Frees the slots allocated by AllocateSmallBlockArenaAffinitySlots, when FastMM is uninstalled or finalized.  Affinity
-is switched off first.  Freeing the FLS slot calls SmallBlockArenaThreadEnded for every live thread that was counted,
-so the counts are all back at zero afterwards.  The caller must hold SetMemoryManagerLock.}
+{Frees the slots allocated by AllocateSmallBlockArenaAffinitySlots, when FastMM is uninstalled or finalized, or switches
+to a shared memory manager.  Affinity is switched off first.  Freeing the FLS slot calls SmallBlockArenaThreadEnded for
+every live thread that was counted, so the counts go back to zero:  A thread that is being given an arena at the same
+time takes itself off again, since its arena can then not be stored, or its FLS value not set.  The caller must hold
+SetMemoryManagerLock.}
 procedure FreeSmallBlockArenaAffinitySlots;
 var
   LFLSIndex: Cardinal;
@@ -8013,31 +8093,43 @@ end;
 {$endif}
 {$endif}
 
-{Returns the index of the small block arena with the fewest live threads.  The search starts at a different arena
-every time, so that arenas with the same number of threads are assigned in turn.}
-function GetLeastLoadedSmallBlockArenaIndex: Integer;
+{Returns the index of the small block arena with the fewest live threads, of the first SmallBlockArenaCount arenas, and
+counts the current thread in it.  Of the arenas with the fewest threads the lowest numbered one is chosen, so that
+threads that come and go keep reusing the same few arenas.  The thread is counted with a compare and exchange, and the
+search is repeated if another thread changed the count in the meantime:  Threads that start at the same time could
+otherwise all read the counts before any of them is counted, and all be assigned the same arena.}
+function ClaimLeastLoadedSmallBlockArena: Integer;
 var
-  LArenaIndex, LThreadCount, LLowestThreadCount, i: Integer;
+  LArenaIndex, LArenaCount, LThreadCount, LLowestThreadCount: Integer;
 begin
-  LArenaIndex := Integer(Cardinal(AtomicIncrement(SmallBlockArenaAffinityCounter)) mod CFastMM_SmallBlockArenaCount);
-  Result := LArenaIndex;
-  LLowestThreadCount := SmallBlockArenaThreadCounts[LArenaIndex];
-  for i := 2 to CFastMM_SmallBlockArenaCount do
-  begin
-    Inc(LArenaIndex);
-    if LArenaIndex = CFastMM_SmallBlockArenaCount then
-      LArenaIndex := 0;
-    LThreadCount := SmallBlockArenaThreadCounts[LArenaIndex];
-    if LThreadCount < LLowestThreadCount then
+  repeat
+    {The number of arenas may be changed by another thread, so it is read once.}
+    LArenaCount := SmallBlockArenaCount;
+    Result := 0;
+    LLowestThreadCount := SmallBlockArenaThreadCounts[0];
+    for LArenaIndex := 1 to LArenaCount - 1 do
     begin
-      Result := LArenaIndex;
-      LLowestThreadCount := LThreadCount;
+      LThreadCount := SmallBlockArenaThreadCounts[LArenaIndex];
+      if LThreadCount < LLowestThreadCount then
+      begin
+        Result := LArenaIndex;
+        LLowestThreadCount := LThreadCount;
+      end;
     end;
-  end;
+  until AtomicCmpExchange(SmallBlockArenaThreadCounts[Result], LLowestThreadCount + 1, LLowestThreadCount)
+    = LLowestThreadCount;
+end;
+
+{Returns the index of the next small block arena in turn, of the first SmallBlockArenaCount arenas.  This is how arenas
+are assigned without an FLS slot:  Thread ends are then not noticed, so the numbers of live threads are not known.}
+function GetNextSmallBlockArenaIndex: Integer;
+begin
+  Result := Integer(Cardinal(AtomicIncrement(SmallBlockArenaAffinityCounter)) mod Cardinal(SmallBlockArenaCount));
 end;
 
 {Called by FastMM_GetMem for the first small block allocation by a thread:  Assigns the small block arena with the
-fewest live threads to the thread, and then allocates the block from that arena.}
+fewest live threads to the thread (without an FLS slot, the next arena in turn), and then allocates the block from that
+arena.}
 function FastMM_GetMem_GetSmallBlock_AssignArena(ASmallBlockTypeIndex: NativeUInt): Pointer;
 var
   LArenaIndex: Integer;
@@ -8048,7 +8140,13 @@ var
   LTLSIndex: Cardinal;
 {$endif}
 begin
-  LArenaIndex := GetLeastLoadedSmallBlockArenaIndex;
+  {A thread is only counted if its end will be noticed, which needs an FLS slot.  It is counted before its arena is
+  stored, and taken off again if that fails.}
+  LFLSIndex := SmallBlockArenaFLSIndex;
+  if LFLSIndex <> CNoSmallBlockArenaFLSIndex then
+    LArenaIndex := ClaimLeastLoadedSmallBlockArena
+  else
+    LArenaIndex := GetNextSmallBlockArenaIndex;
   LPSmallBlockArena := @SmallBlockManagers[LArenaIndex];
 
   {Storing the arena (in a threadvar) and setting the FLS value may change the last error code, which GetMem must
@@ -8067,13 +8165,12 @@ begin
     SetTEBTLSSlot(LTLSIndex, LPSmallBlockArena);
 {$endif}
 
-  {The thread is only counted if its arena was stored, and its end will be noticed, which needs a value in its FLS
-  slot.}
-  LFLSIndex := SmallBlockArenaFLSIndex;
-  if LArenaStored and (LFLSIndex <> CNoSmallBlockArenaFLSIndex) then
+  {The thread stays counted only if its arena was stored, and its end will be noticed, which needs a value in its
+  FLS slot.}
+  if LFLSIndex <> CNoSmallBlockArenaFLSIndex then
   begin
-    if OS_FLSSetValue(LFLSIndex, LPSmallBlockArena) then
-      AtomicIncrement(SmallBlockArenaThreadCounts[LArenaIndex]);
+    if not (LArenaStored and OS_FLSSetValue(LFLSIndex, LPSmallBlockArena)) then
+      AtomicDecrement(SmallBlockArenaThreadCounts[LArenaIndex]);
   end;
   Winapi.Windows.SetLastError(LLastError);
 
@@ -8243,7 +8340,7 @@ asm
   shr eax, CSmallBlockGranularityBits
   movzx eax, byte ptr SmallBlockTypeLookup[eax]
   {While small block arena affinity is switched on (the optimization strategy is mmosOptimizeForSpeed and debug mode is
-  off), every thread has a small block arena of its own, so that threads do not all contend for the same small block
+  off), every thread is assigned a small block arena, so that threads do not all contend for the same small block
   managers (and their cache lines).  A pointer to the arena is kept in a TLS slot, which is read directly from the TEB:
   TlsGetValue would be a call, and it resets the last error code.  The slot holds nil until the first small block
   allocation by the thread, which assigns the arena.  While affinity is switched off there is no TLS slot
@@ -8303,7 +8400,7 @@ asm
   lea rdx, SmallBlockTypeLookup
   movzx ecx, byte ptr [rdx + rcx]
   {While small block arena affinity is switched on (the optimization strategy is mmosOptimizeForSpeed and debug mode is
-  off), every thread has a small block arena of its own, so that threads do not all contend for the same small block
+  off), every thread is assigned a small block arena, so that threads do not all contend for the same small block
   managers (and their cache lines).  A pointer to the arena is kept in a TLS slot, which is read directly from the TEB:
   TlsGetValue would be a call, and it resets the last error code.  The slot holds nil until the first small block
   allocation by the thread, which assigns the arena.  While affinity is switched off there is no TLS slot
@@ -8367,9 +8464,9 @@ begin
   begin
     LSmallBlockTypeIndex := SmallBlockTypeLookup[(NativeUInt(ASize) + (CSmallBlockHeaderSize - 1)) shr CSmallBlockGranularityBits];
     {While small block arena affinity is switched on (the optimization strategy is mmosOptimizeForSpeed and debug mode
-    is off), every thread has a small block arena of its own, so that threads do not all contend for the same small
-    block managers (and their cache lines).  It is assigned on the first small block allocation by the thread.  While
-    affinity is switched off every thread starts at arena 0.}
+    is off), every thread is assigned a small block arena, so that threads do not all contend for the same small block
+    managers (and their cache lines).  It is assigned on the first small block allocation by the thread.  While affinity
+    is switched off every thread starts at arena 0.}
     if SmallBlockArenaAffinityEnabled then
     begin
       {The arena of the thread is kept in a threadvar.  With the classic compilers a threadvar in a library or package
@@ -9131,7 +9228,7 @@ begin
   Result := True;
 
   {-------Small blocks-------}
-  for LArenaIndex := 0 to CFastMM_SmallBlockArenaCount - 1 do
+  for LArenaIndex := 0 to SmallBlockArenasSetUp - 1 do
   begin
     LPSmallBlockManager := @SmallBlockManagers[LArenaIndex][0];
 
@@ -11019,18 +11116,86 @@ end;
 {--------------------------------------------------------}
 
 {Switches small block arena affinity on or off, according to the optimization strategy and debug mode:  It is switched
-on while the strategy is mmosOptimizeForSpeed and debug mode is off (and the slots are allocated, which is while FastMM
-is installed).  In debug mode small block spans are normally never freed (dmoNeverFreeSmallBlockSpans), so they stay
-in the arena that allocated them even once they are empty:  With affinity the spans filled by the threads of one arena
-could never be used by the threads of another, and memory usage would grow towards the sum of the peaks of all the
-arenas.  Debug mode also gains little from affinity, since every debug mode allocation and free does far more work
-than contention for arena 0 costs.
+on while the strategy is mmosOptimizeForSpeed and debug mode is off (and the slots are allocated, see
+AllocateSmallBlockArenaAffinitySlots).  In debug mode small block spans are normally never freed
+(dmoNeverFreeSmallBlockSpans), so they stay in the arena that allocated them even once they are empty:  With affinity
+the spans filled by the threads of one arena could never be used by the threads of another, and memory usage would grow
+towards the sum of the peaks of all the arenas.  Debug mode also gains little from affinity, since every debug mode
+allocation and free does far more work than contention for arena 0 costs.
 
 DebugModeActive tells whether the debug mode entry points are in use.  It only changes in
 FastMM_SetMemoryManagerEntryPoints, which calls this procedure afterwards.  The caller must hold SetMemoryManagerLock.}
 procedure UpdateSmallBlockArenaAffinity;
 begin
   SetSmallBlockArenaAffinityActive((OptimizationStrategy = mmosOptimizeForSpeed) and (not DebugModeActive));
+end;
+
+{Sets up the small block arenas up to ACount that have not been set up yet:  Their managers start out empty, with the
+block sizes, span sizes and move procedures of arena 0, which must have been set up.  Then the new arenas are made
+visible to other threads (SmallBlockArenasEnd and SmallBlockArenasSetUp).  The caller must hold SetMemoryManagerLock.}
+procedure SetUpSmallBlockArenas(ACount: Integer);
+var
+  LArenaIndex, LManagerIndex: Integer;
+  LPArena0Manager, LPSmallBlockManager: PSmallBlockManager;
+begin
+  if ACount <= SmallBlockArenasSetUp then
+    Exit;
+
+  for LArenaIndex := SmallBlockArenasSetUp to ACount - 1 do
+  begin
+    for LManagerIndex := 0 to CSmallBlockTypeCount - 1 do
+    begin
+      LPArena0Manager := @SmallBlockManagers[0][LManagerIndex];
+      LPSmallBlockManager := @SmallBlockManagers[LArenaIndex][LManagerIndex];
+
+      {The circular list is empty initially.}
+      LPSmallBlockManager.FirstPartiallyFreeSpan := PSmallBlockSpanHeader(LPSmallBlockManager);
+      LPSmallBlockManager.LastPartiallyFreeSpan := PSmallBlockSpanHeader(LPSmallBlockManager);
+
+      LPSmallBlockManager.LastSmallBlockSequentialFeedOffset.IntegerValue := CSmallBlockSpanHeaderSize;
+      LPSmallBlockManager.SequentialFeedSmallBlockSpan := nil;
+      LPSmallBlockManager.PendingFreeList := nil;
+      LPSmallBlockManager.SmallBlockManagerLocked := 0;
+      LPSmallBlockManager.BlockSize := LPArena0Manager.BlockSize;
+      LPSmallBlockManager.MinimumSpanSize := LPArena0Manager.MinimumSpanSize;
+      LPSmallBlockManager.OptimalSpanSize := LPArena0Manager.OptimalSpanSize;
+      LPSmallBlockManager.UpsizeMoveProcedure := LPArena0Manager.UpsizeMoveProcedure;
+    end;
+  end;
+
+  {Without the barrier an ARM CPU may make the new end visible to other threads before the managers.}
+  WeakMemoryOrderingBarrier;
+  SmallBlockArenasEnd := NativeUInt(@SmallBlockManagers) + NativeUInt(ACount) * SizeOf(TSmallBlockArena);
+  SmallBlockArenasSetUp := ACount;
+end;
+
+procedure FastMM_SetSmallBlockArenaCount(ACount: Integer);
+begin
+  if ACount < 1 then
+    ACount := 1;
+  if ACount > CFastMM_MaxSmallBlockArenaCount then
+    ACount := CFastMM_MaxSmallBlockArenaCount;
+
+  SetMemoryManagerLock.Lock;
+  try
+    {Arenas can only be set up once arena 0 has been set up, since they are set up from it:  Before FastMM is
+    initialized only the number is put in use, and FastMM_InitializeMemoryManager then puts the default in use.}
+    if SmallBlockArenasSetUp > 0 then
+    begin
+      SetUpSmallBlockArenas(ACount);
+      {The arenas are set up (and the barrier in SetUpSmallBlockArenas ordered that before this), so new spans may now
+      be allocated in them, and threads may be given them.}
+      SmallBlockArenasInUseEnd := NativeUInt(@SmallBlockManagers) + NativeUInt(ACount) * SizeOf(TSmallBlockArena);
+    end;
+    SmallBlockArenaCount := ACount;
+  finally
+    SetMemoryManagerLock.Unlock;
+  end;
+end;
+
+function FastMM_GetSmallBlockArenaCount: Integer;
+begin
+  Result := SmallBlockArenaCount;
 end;
 
 procedure FastMM_SetOptimizationStrategy(AStrategy: TFastMM_MemoryManagerOptimizationStrategy);
@@ -11316,6 +11481,9 @@ begin
   {$if CMediumBlockSpanHeaderSize and 63 <> 0} {$message error 'Medium block span header size must be multiple of 64 bytes'} {$endif}
 
   {$if CSmallBlockManagerSize and 63 <> 0} {$message error 'Small block manager size must be a multiple of 64 bytes'} {$endif}
+  {$if CFastMM_DefaultSmallBlockArenaCount > CFastMM_MaxSmallBlockArenaCount}
+  {$message error 'Too many small block arenas'}
+  {$endif}
   {$if CSmallBlockManagerSize <> (1 shl CSmallBlockManagerSizeBits)} {$message error 'Small block manager size mismatch'} {$endif}
 
   {$if CLargeBlockManagerSize and 63 <> 0} {$message error 'Large block manager size must be a multiple of 64 bytes'} {$endif}
@@ -11335,7 +11503,7 @@ begin
   {Build the request size to small block type lookup table.}
   FastMM_BuildSmallBlockTypeLookupTable;
 
-  {Initialize all the small block arenas}
+  {Set up small block arena 0.  The other arenas are set up from it, by FastMM_SetSmallBlockArenaCount.}
   for LBlockSizeIndex := 0 to CSmallBlockTypeCount - 1 do
   begin
     LSmallBlockSize := CSmallBlockSizes[LBlockSizeIndex];
@@ -11363,24 +11531,25 @@ begin
     sized small blocks).}
     LManagerIndex := SmallBlockManagerIndexFromSizeIndex(LBlockSizeIndex);
 
-    for LArenaInd := 0 to CFastMM_SmallBlockArenaCount - 1 do
-    begin
-      LPSmallBlockManager := @SmallBlockManagers[LArenaInd, LManagerIndex];
+    LPSmallBlockManager := @SmallBlockManagers[0, LManagerIndex];
 
-      {The circular list is empty initially.}
-      LPSmallBlockManager.FirstPartiallyFreeSpan := PSmallBlockSpanHeader(LPSmallBlockManager);
-      LPSmallBlockManager.LastPartiallyFreeSpan := PSmallBlockSpanHeader(LPSmallBlockManager);
+    {The circular list is empty initially.}
+    LPSmallBlockManager.FirstPartiallyFreeSpan := PSmallBlockSpanHeader(LPSmallBlockManager);
+    LPSmallBlockManager.LastPartiallyFreeSpan := PSmallBlockSpanHeader(LPSmallBlockManager);
 
-      LPSmallBlockManager.LastSmallBlockSequentialFeedOffset.IntegerValue := CSmallBlockSpanHeaderSize;
-      LPSmallBlockManager.BlockSize := Word(LSmallBlockSize);
-      LPSmallBlockManager.MinimumSpanSize := LMinimumSmallBlockSpanSize;
-      LPSmallBlockManager.OptimalSpanSize := LOptimalSmallBlockSpanSize;
+    LPSmallBlockManager.LastSmallBlockSequentialFeedOffset.IntegerValue := CSmallBlockSpanHeaderSize;
+    LPSmallBlockManager.BlockSize := Word(LSmallBlockSize);
+    LPSmallBlockManager.MinimumSpanSize := LMinimumSmallBlockSpanSize;
+    LPSmallBlockManager.OptimalSpanSize := LOptimalSmallBlockSpanSize;
 
-      LPSmallBlockManager.UpsizeMoveProcedure := FastMM_InitializeMemoryManager_GetOptimalMoveProc(
-        LPSmallBlockManager.BlockSize);
-
-    end;
+    LPSmallBlockManager.UpsizeMoveProcedure := FastMM_InitializeMemoryManager_GetOptimalMoveProc(
+      LPSmallBlockManager.BlockSize);
   end;
+  SmallBlockArenasEnd := NativeUInt(@SmallBlockManagers) + SizeOf(TSmallBlockArena);
+  SmallBlockArenasSetUp := 1;
+
+  {Set up the other small block arenas, up to the default number.}
+  FastMM_SetSmallBlockArenaCount(CFastMM_DefaultSmallBlockArenaCount);
 
   {---------Medium blocks-------}
   for LArenaInd := 0 to CFastMM_MediumBlockArenaCount - 1 do
@@ -11471,7 +11640,7 @@ begin
   end;
 
   {Clear all small block types}
-  for LArenaIndex := 0 to High(SmallBlockManagers) do
+  for LArenaIndex := 0 to SmallBlockArenasSetUp - 1 do
   begin
     LPSmallBlockArena := @SmallBlockManagers[LArenaIndex];
 
