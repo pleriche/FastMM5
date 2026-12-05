@@ -71,6 +71,7 @@ $Tests = @(
   @{ name = 'FastMM5Test_ScanCoverage';       args = @();            quickArgs = @() }
   @{ name = 'FastMM5Test_ScanHeaderBounds';   args = @();            quickArgs = @() }
   @{ name = 'FastMM5Test_ScanRace';           args = @('10', '4');   quickArgs = @('3', '4') }
+  @{ name = 'FastMM5Test_LeakCheckTimeout';   args = @();            quickArgs = @() }
   @{ name = 'FastMM5Test_MultiThreadStress';  args = @('4', '20000', '70000', '1', '1')
                                               quickArgs = @('4', '5000', '70000', '1', '1') }
   @{ name = 'FastMM5Test_MultiThreadStress';  args = @('4', '20000', '70000', '0', '1')

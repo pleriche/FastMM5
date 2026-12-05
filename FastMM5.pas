@@ -585,12 +585,13 @@ function FastMM_ProcessAllPendingFrees: Boolean;
 {Walks the block types indicated by the AWalkBlockTypes set, calling ACallBack for each allocated block.  If
 AWalkBlockTypes = [] then all block types is assumed.  Note that pending free blocks are treated as used blocks for the
 purpose of the AWalkUsedBlocksOnly parameter.  Call FastMM_ProcessAllPendingFrees first in order to process all pending
-frees if this is a concern.  ALockTimeoutMilliseconds is the maximum number of millseconds that FastMM_WalkBlocks will
-wait to acquire a lock on an arena, skipping the arena if it is unable to do so.  Specify AMinimumAllocationGroup and
-AMaximumAllocationGroup to walk only blocks in the specified allocation group range (see FastMM_CurrentAllocationGroup).
-Note that only blocks that were allocated in debug mode are linked to an allocation group, other blocks are treated as
-having an allocation group of 0.  Returns True if all blocks were walked successfully, False if one or more arenas or
-small block spans were skipped due to a lock timeout.}
+frees if this is a concern.  ALockTimeoutMilliseconds is the maximum total number of milliseconds that FastMM_WalkBlocks
+will wait for other threads to release the locks on arenas:  Once it has been used up, an arena (or a small block span)
+that is locked is skipped without waiting (0 = no waiting).  Specify AMinimumAllocationGroup and AMaximumAllocationGroup
+to walk only blocks in the specified allocation group range (see FastMM_CurrentAllocationGroup).  Note that only blocks
+that were allocated in debug mode are linked to an allocation group, other blocks are treated as having an allocation
+group of 0.  Returns True if all blocks were walked successfully, False if one or more arenas or small block spans were
+skipped because they were locked.}
 function FastMM_WalkBlocks(ACallBack: TFastMM_WalkBlocksCallback; AWalkBlockTypes: TFastMM_WalkBlocksBlockTypes = [];
   AWalkUsedBlocksOnly: Boolean = True; AUserData: Pointer = nil; ALockTimeoutMilliseconds: Cardinal = 1000;
   AMinimumAllocationGroup: Cardinal = 0; AMaximumAllocationGroup: Cardinal = $ffffffff): Boolean;
@@ -609,8 +610,8 @@ checking for corruption of the debug header, footer, and in the case of freed bl
 modified after the block was freed.  If a corruption is encountered an error message will be logged and/or displayed
 (as per the error logging configuration) and an invalid pointer exception will be raised.  This is a function that
 always returns True (unless an exception is raised), so may be used in a debug watch to scan blocks every time the
-debugger stops on a breakpoint, etc.  ALockTimeoutMilliseconds is the maximum wait time for another thread to release
-a lock on a block before the block is skipped (0 = no waiting).}
+debugger stops on a breakpoint, etc.  ALockTimeoutMilliseconds is the maximum total time to wait for other threads to
+release locks, after which locked blocks are skipped (0 = no waiting).}
 function FastMM_ScanDebugBlocksForCorruption(ALockTimeoutMilliseconds: Cardinal = 50): Boolean;
 
 {Returns the number of bytes of address space that is currently either committed or reserved by FastMM.  This includes
@@ -619,8 +620,8 @@ FastMM_SetMemoryUsageLimit call.}
 function FastMM_GetCurrentMemoryUsage: NativeUInt;
 
 {Returns a THeapStatus structure with information about the current memory usage.  Note that this call requires walking
-of the entire memory pool and is thus very expensive.  ALockTimeoutMilliseconds is the maximum wait time for another
-thread to release a lock on a block before the block is skipped (0 = no waiting).  The second version also sets
+of the entire memory pool and is thus very expensive.  ALockTimeoutMilliseconds is the maximum total time to wait for
+other threads to release locks, after which locked blocks are skipped (0 = no waiting).  The second version also sets
 AAllBlocksWalked to True if all blocks were walked, or False if blocks were skipped due to a lock timeout, i.e. if the
 result is incomplete.}
 function FastMM_GetHeapStatus(ALockTimeoutMilliseconds: Cardinal = 50): THeapStatus; overload;
@@ -631,9 +632,9 @@ fragmentation), as well as the efficiency percentage.  The efficiency percentage
 by the total address space committed (whether in use or reserved for future use) multiplied by 100.  Note that freed
 blocks not yet released to the operating system are included in the overhead, which differs from FastMM_GetHeapStatus
 that exposes freed blocks in separate fields.  Note that this call requires walking of the entire memory pool and is
-thus very expensive.  ALockTimeoutMilliseconds is the maximum wait time for another thread to release a lock on a block
-before the block is skipped (0 = no waiting).  The second version also sets AAllBlocksWalked to True if all blocks were
-walked, or False if blocks were skipped due to a lock timeout, i.e. if the result is incomplete.}
+thus very expensive.  ALockTimeoutMilliseconds is the maximum total time to wait for other threads to release locks,
+after which locked blocks are skipped (0 = no waiting).  The second version also sets AAllBlocksWalked to True if all
+blocks were walked, or False if blocks were skipped due to a lock timeout, i.e. if the result is incomplete.}
 function FastMM_GetUsageSummary(ALockTimeoutMilliseconds: Cardinal = 50): TFastMM_UsageSummary; overload;
 function FastMM_GetUsageSummary(ALockTimeoutMilliseconds: Cardinal;
   var AAllBlocksWalked: Boolean): TFastMM_UsageSummary; overload;
@@ -651,15 +652,16 @@ function FastMM_GetMemoryMap(var AMemoryMap: TMemoryMap; ALockTimeoutMillisecond
 {Writes a log file containing a summary of the memory manager state and a list of allocated blocks grouped by class,
 returning True on success.  The file will be saved in the encoding specified by FastMM_TextFileEncoding.  If
 ATruncateFile = True then the existing content of the file is deleted before writing the new log.
-ALockTimeoutMilliseconds is the maximum amount of time to wait for a lock on a manager to be released, before it is
-skipped (0 = no waiting).  The range specified by AAddUsageInAllocationGroupsFrom and AAddUsageInAllocationGroupsUpTo
-limits which blocks are counted towards the usage report by filtering on their associated allocation group (see
-FastMM_CurrentAllocationGroup).  In order to log the difference in usage between two allocation group ranges, specify a
-valid range for ASubtractUsageInAllocationGroupsFrom and ASubtractUsageInAllocationGroupsUpTo - this will cause the
-memory pool to be walked a second time, with all usage in this allocation group range subtracted from the usage logged
-during the first pass.  Note that only blocks that were allocated in debug mode are linked to an allocation group, other
-blocks are treated as having an allocation group of 0.  If blocks were skipped due to a lock timeout, the log starts
-with FastMM_LogStateToFileTemplate_IncompleteWarning, since the usage it shows is then incomplete.}
+ALockTimeoutMilliseconds is the maximum total time that every walk of the memory pool waits for other threads to release
+locks, after which locked blocks are skipped (0 = no waiting).  The range specified by AAddUsageInAllocationGroupsFrom
+and AAddUsageInAllocationGroupsUpTo limits which blocks are counted towards the usage report by filtering on their
+associated allocation group (see FastMM_CurrentAllocationGroup).  In order to log the difference in usage between two
+allocation group ranges, specify a valid range for ASubtractUsageInAllocationGroupsFrom and
+ASubtractUsageInAllocationGroupsUpTo - this will cause the memory pool to be walked a second time, with all usage in
+this allocation group range subtracted from the usage logged during the first pass.  Note that only blocks that were
+allocated in debug mode are linked to an allocation group, other blocks are treated as having an allocation group of 0.
+If blocks were skipped due to a lock timeout, the log starts with FastMM_LogStateToFileTemplate_IncompleteWarning,
+since the usage it shows is then incomplete.}
 function FastMM_LogStateToFile(APFilename: PWideChar; APAdditionalDetails: PWideChar = nil;
   ATruncateFile: Boolean = True; ASortOrder: TFastMM_LogStateToFile_SortOrder = soDescendingTotalMemoryUsage;
   ALockTimeoutMilliseconds: Cardinal = 50; AAddUsageInAllocationGroupsFrom: Cardinal = 0;
@@ -921,6 +923,7 @@ var
     24: The stack trace for a virtual method call on a freed object
     25: The date when the block was allocated.
     26: The time when the block was allocated.
+    27: FastMM_MemoryLeakSummaryMessage_IncompleteWarning if the memory leak check skipped blocks, otherwise blank.
   }
 
   {This entry precedes every entry in the event log.}
@@ -946,11 +949,20 @@ var
     + 'Current memory dump of {10} bytes starting at pointer address {11}:'#13#10
     + '{12}'#13#10'{13}'#13#10;
   FastMM_MemoryLeakSummaryMessage_LeakDetailNotLogged: PWideChar = 'This application has leaked memory. '
-    + 'The leaks ordered by size are:'#13#10'{14}'#13#10;
+    + 'The leaks ordered by size are:'#13#10'{14}'#13#10'{27}';
   FastMM_MemoryLeakSummaryMessage_LeakDetailLoggedToEventLog: PWideChar = 'This application has leaked memory. '
-    + 'The leaks ordered by size are:'#13#10'{14}'#13#10#13#10
+    + 'The leaks ordered by size are:'#13#10'{14}'#13#10'{27}'#13#10
     + 'Memory leak detail was logged to {16}'#13#10;
   FastMM_MemoryLeakMessageBoxCaption: PWideChar = 'Unexpected Memory Leak';
+  {The memory leak check skips blocks that it cannot lock within its lock timeout (because a thread that was ended
+  while it held the lock never released it, for example), so it may not find all leaks.  The leak summary then includes
+  this warning (token 27).  If no leaks were found in the blocks that were checked, the incomplete check is reported
+  with FastMM_MemoryLeakCheckIncompleteMessage instead of the leak summary.}
+  FastMM_MemoryLeakSummaryMessage_IncompleteWarning: PWideChar = #13#10'*** Warning:  Some blocks could not be locked '
+    + 'within the lock timeout and were skipped, so there may be more leaks than are listed. ***'#13#10;
+  FastMM_MemoryLeakCheckIncompleteMessage: PWideChar = 'No memory leaks were found, but some blocks could not be '
+    + 'locked within the lock timeout and were skipped, so the memory leak check is incomplete.'#13#10;
+  FastMM_MemoryLeakCheckIncompleteMessageBoxCaption: PWideChar = 'Memory Leak Check Incomplete';
   {Attempts to free or reallocate a debug block that has already been freed.}
   FastMM_DebugBlockDoubleFree: PWideChar = 'An attempt was made to free a block that has already been freed.'#13#10#13#10
     + 'The block size is {3}.'#13#10#13#10
@@ -1214,6 +1226,7 @@ const
   CEventLogTokenVirtualMethodCallOnFreedObject = 24;
   CEventLogTokenAllocationDate = 25;
   CEventLogTokenAllocationTime = 26;
+  CEventLogTokenIncompleteLeakCheckWarning = 27;
 
   CStateLogTokenAllocatedKB = 18;
   CStateLogTokenOverheadKB = 19;
@@ -4047,11 +4060,21 @@ begin
 
     mmetUnexpectedMemoryLeakSummary:
     begin
-      if mmetUnexpectedMemoryLeakDetail in FastMM_LogToFileEvents then
-        LPTextTemplate := FastMM_MemoryLeakSummaryMessage_LeakDetailLoggedToEventLog
+      {Without leak summary entries no leaks were found, and the summary is only logged because the leak check skipped
+      blocks.}
+      if ATokenValues[CEventLogTokenLeakSummaryEntries] = nil then
+      begin
+        LPTextTemplate := FastMM_MemoryLeakCheckIncompleteMessage;
+        LPMessageBoxCaption := FastMM_MemoryLeakCheckIncompleteMessageBoxCaption;
+      end
       else
-        LPTextTemplate := FastMM_MemoryLeakSummaryMessage_LeakDetailNotLogged;
-      LPMessageBoxCaption := FastMM_MemoryLeakMessageBoxCaption;
+      begin
+        if mmetUnexpectedMemoryLeakDetail in FastMM_LogToFileEvents then
+          LPTextTemplate := FastMM_MemoryLeakSummaryMessage_LeakDetailLoggedToEventLog
+        else
+          LPTextTemplate := FastMM_MemoryLeakSummaryMessage_LeakDetailNotLogged;
+        LPMessageBoxCaption := FastMM_MemoryLeakMessageBoxCaption;
+      end;
     end;
 
     mmetDebugBlockDoubleFree:
@@ -9334,29 +9357,55 @@ begin
   end;
 end;
 
-{Checks for timeout while waiting on a locked resource.  Returns False if the timeout has expired.}
-function FastMM_WalkBlocks_CheckTimeout(var ALockWaitTimeMilliseconds, APreviousTimestampMilliseconds: Cardinal;
-  ALockTimeoutMilliseconds: Cardinal): Boolean;
+{Checks for timeout while waiting on a locked resource during a block walk.  The lock timeout of a walk is the total
+time that it may wait, over all its waits:  ARemainingLockWaitMilliseconds is the wait time it has left, from which the
+time since the previous check is deducted.  AWaitStarted must be False for the first check of every wait, so that the
+time between waits is not deducted.  Returns False if no wait time is left.}
+function FastMM_WalkBlocks_CheckTimeout(var ARemainingLockWaitMilliseconds, APreviousTimestampMilliseconds: Cardinal;
+  var AWaitStarted: Boolean): Boolean;
 var
-  LCurrentTimestampMilliseconds: Cardinal;
+  LCurrentTimestampMilliseconds, LElapsedMilliseconds: Cardinal;
 begin
   LCurrentTimestampMilliseconds := OS_GetMillisecondsSinceStartup;
 
-  {On the first pass just record the current timestamp.}
-  if ALockWaitTimeMilliseconds = 0 then
+  {On the first check of a wait just record the current timestamp.}
+  if AWaitStarted then
   begin
-    ALockWaitTimeMilliseconds := 1;
+    LElapsedMilliseconds := LCurrentTimestampMilliseconds - APreviousTimestampMilliseconds;
+    if LElapsedMilliseconds < ARemainingLockWaitMilliseconds then
+      Dec(ARemainingLockWaitMilliseconds, LElapsedMilliseconds)
+    else
+      ARemainingLockWaitMilliseconds := 0;
   end
   else
-  begin
-    {Update the total number of milliseconds that have elapsed.}
-    Inc(ALockWaitTimeMilliseconds, LCurrentTimestampMilliseconds - APreviousTimestampMilliseconds);
-  end;
+    AWaitStarted := True;
 
   APreviousTimestampMilliseconds := LCurrentTimestampMilliseconds;
 
-  {If the lock timeout has expired, return False.}
-  Result := ALockWaitTimeMilliseconds <= ALockTimeoutMilliseconds;
+  Result := ARemainingLockWaitMilliseconds > 0;
+end;
+
+{Acquires a lock for a block walk, waiting for as long as the remaining lock wait time of the walk allows (see
+FastMM_WalkBlocks_CheckTimeout):  Once it has been used up, the lock is only tried once.  Returns False if the lock
+could not be acquired.}
+function FastMM_WalkBlocks_AcquireLock(var ALock: Integer; var ARemainingLockWaitMilliseconds,
+  APreviousTimestampMilliseconds: Cardinal): Boolean;
+var
+  LWaitStarted: Boolean;
+begin
+  LWaitStarted := False;
+  while AtomicCmpExchange(ALock, 1, 0) <> 0 do
+  begin
+    if not FastMM_WalkBlocks_CheckTimeout(ARemainingLockWaitMilliseconds, APreviousTimestampMilliseconds,
+      LWaitStarted) then
+    begin
+      Exit(False);
+    end;
+
+    OS_AllowOtherThreadToRun;
+  end;
+
+  Result := True;
 end;
 
 {Walks the block types indicated by the AWalkBlockTypes set, calling ACallBack for each allocated block.}
@@ -9365,7 +9414,8 @@ function FastMM_WalkBlocks(ACallBack: TFastMM_WalkBlocksCallback; AWalkBlockType
   ALockTimeoutMilliseconds, AMinimumAllocationGroup, AMaximumAllocationGroup: Cardinal): Boolean;
 var
   LArenaIndex: Integer;
-  LLockWaitTimeMilliseconds, LTimestampMilliseconds: Cardinal;
+  LRemainingLockWaitMilliseconds, LTimestampMilliseconds: Cardinal;
+  LWaitStarted: Boolean;
   LBlockInfo: TFastMM_WalkAllocatedBlocks_BlockInfo;
   LPLargeBlockManager: PLargeBlockManager;
   LPLargeBlockHeader: PLargeBlockHeader;
@@ -9380,6 +9430,11 @@ begin
   {Assume success, i.e. that all arenas will be walked.  This will be reset to False if a lock timeout occurs.}
   Result := True;
 
+  {The lock timeout is the total time that the walk may wait for locks:  A thread that holds a lock may never release it
+  (a suspended thread, or in a library a thread that ExitProcess ended while it held the lock), and a small block
+  manager is locked once for every one of its spans, so waiting the full timeout for every lock could take minutes.
+  Once the timeout has been used up, every lock is only tried once.}
+  LRemainingLockWaitMilliseconds := ALockTimeoutMilliseconds;
   LTimestampMilliseconds := 0;
 
   LBlockInfo := Default(TFastMM_WalkAllocatedBlocks_BlockInfo);
@@ -9404,14 +9459,8 @@ begin
 
       LBlockInfo.ArenaIndex := Byte(LArenaIndex);
 
-      LLockWaitTimeMilliseconds := 0;
-      while (AtomicCmpExchange(LPLargeBlockManager.LargeBlockManagerLocked, 1, 0) <> 0)
-        and FastMM_WalkBlocks_CheckTimeout(LLockWaitTimeMilliseconds, LTimestampMilliseconds, ALockTimeoutMilliseconds) do
-      begin
-        OS_AllowOtherThreadToRun;
-      end;
-
-      if LLockWaitTimeMilliseconds > ALockTimeoutMilliseconds then
+      if not FastMM_WalkBlocks_AcquireLock(LPLargeBlockManager.LargeBlockManagerLocked, LRemainingLockWaitMilliseconds,
+        LTimestampMilliseconds) then
       begin
         Result := False;
         Continue;
@@ -9452,14 +9501,8 @@ begin
 
       LBlockInfo.ArenaIndex := Byte(LArenaIndex);
 
-      LLockWaitTimeMilliseconds := 0;
-      while (AtomicCmpExchange(LPMediumBlockManager.MediumBlockManagerLocked, 1, 0) <> 0)
-        and FastMM_WalkBlocks_CheckTimeout(LLockWaitTimeMilliseconds, LTimestampMilliseconds, ALockTimeoutMilliseconds) do
-      begin
-        OS_AllowOtherThreadToRun;
-      end;
-
-      if LLockWaitTimeMilliseconds > ALockTimeoutMilliseconds then
+      if not FastMM_WalkBlocks_AcquireLock(LPMediumBlockManager.MediumBlockManagerLocked,
+        LRemainingLockWaitMilliseconds, LTimestampMilliseconds) then
       begin
         Result := False;
         Continue;
@@ -9515,21 +9558,24 @@ begin
               {It is possible that a new medium block is in the process of being split off from the sequential feed span
               by another thread, in which case the block size may not yet be set properly.  In this case we need to wait
               for the other thread to complete allocation of the block.}
-              LLockWaitTimeMilliseconds := 0;
+              LWaitStarted := False;
               while True do
               begin
                 LMediumBlockSize := GetMediumBlockSize(LPMediumBlock);
                 if LMediumBlockSize <> 0 then
                   Break;
 
-                if not FastMM_WalkBlocks_CheckTimeout(LLockWaitTimeMilliseconds, LTimestampMilliseconds, ALockTimeoutMilliseconds) then
+                if not FastMM_WalkBlocks_CheckTimeout(LRemainingLockWaitMilliseconds, LTimestampMilliseconds,
+                  LWaitStarted) then
+                begin
                   Break;
+                end;
 
                 OS_AllowOtherThreadToRun;
               end;
 
               {Skip the rest of the span if the timeout has expired.}
-              if LLockWaitTimeMilliseconds > ALockTimeoutMilliseconds then
+              if LMediumBlockSize = 0 then
               begin
                 Result := False;
                 Break;
@@ -9547,14 +9593,8 @@ begin
                   WeakMemoryOrderingBarrier;
                   LPSmallBlockManager := PSmallBlockSpanHeader(LPMediumBlock).SmallBlockManager;
 
-                  LLockWaitTimeMilliseconds := 0;
-                  while (AtomicCmpExchange(LPSmallBlockManager.SmallBlockManagerLocked, 1, 0) <> 0)
-                    and FastMM_WalkBlocks_CheckTimeout(LLockWaitTimeMilliseconds, LTimestampMilliseconds, ALockTimeoutMilliseconds) do
-                  begin
-                    OS_AllowOtherThreadToRun;
-                  end;
-
-                  if LLockWaitTimeMilliseconds > ALockTimeoutMilliseconds then
+                  if not FastMM_WalkBlocks_AcquireLock(LPSmallBlockManager.SmallBlockManagerLocked,
+                    LRemainingLockWaitMilliseconds, LTimestampMilliseconds) then
                   begin
                     {Skip the span if the small block manager could not be locked in time:  Its blocks cannot be walked
                     without the lock, and reporting the span as a medium block instead would report a used block that
@@ -11033,7 +11073,9 @@ begin
   end;
 end;
 
-procedure FastMM_PerformMemoryLeakCheck_LogLeakSummary(var ALeakSummary: TMemoryLeakSummary);
+{Logs the leak summary.  If AAllBlocksWalked = False the leak check skipped blocks, and the summary says so.  If it
+found no leaks either, only the incomplete leak check is reported (see LogEvent).}
+procedure FastMM_PerformMemoryLeakCheck_LogLeakSummary(var ALeakSummary: TMemoryLeakSummary; AAllBlocksWalked: Boolean);
 const
   CLeakTextMaxSize = 32768;
   CTokenValueBufferSize = CLeakTextMaxSize + 1024; //Need space for the general tokens + the leak text
@@ -11043,10 +11085,10 @@ const
   CLeakMultiple = ' x ';
 var
   LCurrentLeakSize: NativeInt;
-  LLeakIndex: Integer;
+  LLeakIndex, LLeakEntriesCharCount: Integer;
   LLeakEntriesText: array[0..CLeakTextMaxSize] of WideChar;
   LTokenValueBuffer: array[0..CTokenValueBufferSize] of WideChar;
-  LPBufferPos, LPBufferEnd, LPTokenBufferPos: PWideChar;
+  LPBufferPos, LPBufferEnd, LPTokenBufferPos, LPTokenBufferEnd: PWideChar;
   LTokenValues: TEventLogTokenValues;
 begin
   {Sort the leaks in ascending size and descending type order.}
@@ -11080,10 +11122,21 @@ begin
 
   {Build the token dictionary for the leak summary.}
   LTokenValues := Default(TEventLogTokenValues);
-  LPTokenBufferPos := AddTokenValues_GeneralTokens(LTokenValues, @LTokenValueBuffer,
-    @LTokenValueBuffer[High(LTokenValueBuffer)]);
-  AddTokenValue(LTokenValues, CEventLogTokenLeakSummaryEntries, @LLeakEntriesText,
-    CharCount(LPBufferPos, @LLeakEntriesText), LPTokenBufferPos, @LTokenValueBuffer[High(LTokenValueBuffer)]);
+  LPTokenBufferEnd := @LTokenValueBuffer[High(LTokenValueBuffer)];
+  LPTokenBufferPos := AddTokenValues_GeneralTokens(LTokenValues, @LTokenValueBuffer, LPTokenBufferEnd);
+  if not AAllBlocksWalked then
+  begin
+    LPTokenBufferPos := AddTokenValue(LTokenValues, CEventLogTokenIncompleteLeakCheckWarning,
+      FastMM_MemoryLeakSummaryMessage_IncompleteWarning,
+      GetStringLength(FastMM_MemoryLeakSummaryMessage_IncompleteWarning), LPTokenBufferPos, LPTokenBufferEnd);
+  end;
+  {The entries are cut short if they do not fit after the other tokens:  Without the entries token LogEvent reports that
+  no leaks were found.}
+  LLeakEntriesCharCount := CharCount(LPBufferPos, @LLeakEntriesText);
+  if LLeakEntriesCharCount > CharCount(LPTokenBufferEnd, LPTokenBufferPos) - 1 then
+    LLeakEntriesCharCount := CharCount(LPTokenBufferEnd, LPTokenBufferPos) - 1;
+  AddTokenValue(LTokenValues, CEventLogTokenLeakSummaryEntries, @LLeakEntriesText, LLeakEntriesCharCount,
+    LPTokenBufferPos, LPTokenBufferEnd);
 
   LogEvent(mmetUnexpectedMemoryLeakSummary, LTokenValues);
 end;
@@ -11093,17 +11146,19 @@ const
   CFastMM_PerformMemoryLeakCheck_LockTimeout = 1000;
 var
   LLeakSummary: TMemoryLeakSummary;
+  LAllBlocksWalked: Boolean;
 begin
   LLeakSummary := Default(TMemoryLeakSummary);
 
-  FastMM_WalkBlocks(FastMM_PerformMemoryLeakCheck_CallBack, [btLargeBlock, btMediumBlock, btSmallBlock], True,
-    @LLeakSummary, CFastMM_PerformMemoryLeakCheck_LockTimeout);
+  LAllBlocksWalked := FastMM_WalkBlocks(FastMM_PerformMemoryLeakCheck_CallBack,
+    [btLargeBlock, btMediumBlock, btSmallBlock], True, @LLeakSummary, CFastMM_PerformMemoryLeakCheck_LockTimeout);
 
-  {Build the leak summary by walking all the block categories.}
-  if (LLeakSummary.LeakCount > 0)
+  {Log the leak summary.  If blocks were skipped it is logged even if no leaks were found, since the skipped blocks may
+  have been leaks.}
+  if ((LLeakSummary.LeakCount > 0) or (not LAllBlocksWalked))
     and (mmetUnexpectedMemoryLeakSummary in (FastMM_OutputDebugStringEvents + FastMM_LogToFileEvents + FastMM_MessageBoxEvents)) then
   begin
-    FastMM_PerformMemoryLeakCheck_LogLeakSummary(LLeakSummary);
+    FastMM_PerformMemoryLeakCheck_LogLeakSummary(LLeakSummary, LAllBlocksWalked);
   end;
 
   {The event log file would have been opened when the first leak was detected.}
