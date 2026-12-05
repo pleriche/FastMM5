@@ -112,7 +112,9 @@ Usage Instructions:
 
     FastMM_DisableAutomaticInstall - Disables automatic installation of FastMM as the memory manager.  If defined then
     FastMM_Initialize should be called from application code in order to install FastMM, and FastMM_Finalize to
-    uninstall and perform the leak check (if enabled), etc.
+    uninstall and perform the leak check (if enabled), etc.  Configuration calls made before FastMM_Initialize (the
+    optimization strategy, the small block arena count, the debug mode stack trace entry count and the event log
+    filename) are reset to their defaults, so make them after it.
 
     FastMM_EnableMemoryLeakReporting (or EnableMemoryLeakReporting) - If defined then the memory leak summary and detail
     will be added to the set of events logged to file (FastMM_LogToFileEvents) and the leak summary will be added to the
