@@ -126,7 +126,8 @@ Usage Instructions:
     EnableMemoryLeakReporting - if the Delphi IDE is not running then the EnableMemoryLeakReporting define is ignored.
 
     FastMM_NoMessageBoxes (or NoMessageBoxes) - Clears the set of events that will cause a message box to be displayed
-    (FastMM_MessageBoxEvents) on startup.
+    (FastMM_MessageBoxEvents) on startup, and stops ReportMemoryLeaksOnShutdown = True from adding the leak summary
+    message box on shutdown.
 
     FastMM_ShareMM (or ShareMM) - If defined and the module is not a library then FastMM_ShareMemoryManager will be
     called during startup, sharing the memory manager of the module if the memory manager of another module is not
@@ -12354,9 +12355,12 @@ begin
   {All pending frees must be released before a leak check can be performed.}
   FastMM_ProcessAllPendingFrees;
 
-  {Backward compatibility: If ReportMemoryLeaksOnShutdown = True then display the leak summary.}
+  {Backward compatibility: If ReportMemoryLeaksOnShutdown = True then display the leak summary, unless message boxes
+  have been disabled with the FastMM_NoMessageBoxes define.}
+  {$ifndef FastMM_NoMessageBoxes}
   if ReportMemoryLeaksOnShutdown then
     Include(FastMM_MessageBoxEvents, mmetUnexpectedMemoryLeakSummary);
+  {$endif}
 
   {Do a memory leak check if required.}
   if [mmetUnexpectedMemoryLeakDetail, mmetUnexpectedMemoryLeakSummary] * (FastMM_OutputDebugStringEvents + FastMM_LogToFileEvents + FastMM_MessageBoxEvents) <> [] then
