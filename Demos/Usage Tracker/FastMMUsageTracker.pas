@@ -118,8 +118,12 @@ type
     procedure sgBlockStatisticsDrawCell(Sender: TObject; ACol,
       ARow: Integer; Rect: TRect; State: TGridDrawState);
   private
-    {The current and previous memory manager states}
+    {The current and previous memory manager states.  FHavePreviousState is False until a complete state has been
+    taken, i.e. one for which all blocks were walked.}
     FMemoryManagerState, FPrevMemoryManagerState: TFastMM_MemoryManagerState;
+    FHavePreviousState: Boolean;
+    {The caption of the form as designed, without the incomplete snapshot note.}
+    FCaption: string;
     FMemoryMapEx: TMemoryMapEx;
     AddressSpacePageCount: Integer;
     OR_VMDumpDownCell: TGridCoord;
@@ -284,6 +288,7 @@ procedure TfFastMMUsageTracker.FormCreate(Sender: TObject);
 var
   LR_SystemInfo: TSystemInfo;
 begin
+  FCaption := Caption;
   pcUsageTracker.ActivePage := tsAllocation;
   GetSystemInfo(LR_SystemInfo);
   {Get the number of address space pages}
@@ -499,6 +504,7 @@ var
   LU_MEM_RESERVE: SIZE_T;
   LAllocatedSize, LTotalBlocks, LTotalAllocated, LTotalReserved,
     LPrevAllocatedSize, LPrevTotalBlocks, LPrevTotalAllocated, LPrevTotalReserved: NativeUInt;
+  LAllBlocksWalked: Boolean;
 
   procedure UpdateVMGraph(var AMemoryMap: TMemoryMapEx);
   const
@@ -896,8 +902,13 @@ begin
   try
     // retrieve FastMM info
 
-    FastMM_GetMemoryManagerState(FMemoryManagerState);
+    LAllBlocksWalked := FastMM_GetMemoryManagerState(FMemoryManagerState);
     FastMM_GetMemoryMap(TMemoryMap(FMemoryMapEx));
+
+    {Without a previous state to compare with, compare the state with itself:  Comparing it with an empty state would
+    show every figure as an increase.}
+    if not FHavePreviousState then
+      FPrevMemoryManagerState := FMemoryManagerState;
 
     // Update FastMM Graph with EXE & DLL locations
     UpdateVMGraph(FMemoryMapEx);
@@ -914,7 +925,16 @@ begin
     // Screen updates
     dgMemoryMap.Invalidate;
 
-    FPrevMemoryManagerState := FMemoryManagerState;
+    {A state for which not all blocks could be walked (because some were locked for too long) is shown, but it is not
+    kept for the next comparison:  The blocks it skipped would then show up as increases.}
+    if LAllBlocksWalked then
+    begin
+      FPrevMemoryManagerState := FMemoryManagerState;
+      FHavePreviousState := True;
+      Caption := FCaption;
+    end
+    else
+      Caption := FCaption + ' - incomplete:  locked blocks were skipped';
   finally
     FreeAndNil(LP_FreeVMList);
     Screen.Cursor := Save_Cursor;
