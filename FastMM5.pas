@@ -449,6 +449,9 @@ type
     ArenaIndex: Byte;
     {The type of block}
     BlockType: TFastMM_WalkAllocatedBlocksBlockType;
+    {For small blocks and small block spans:  The index of the small block type (the small block manager in the arena)
+    that the block belongs to.  0 for other block types.}
+    SmallBlockTypeIndex: Byte;
     {True if the block is free, False if it is in use}
     BlockIsFree: Boolean;
     {--------Medium block spans only-------}
@@ -6976,6 +6979,13 @@ begin
     - (CDropSmallBlockFlagsMask and PBlockStatusFlags(APSmallBlock)[-1]) shl CSmallBlockSpanOffsetBitShift);
 end;
 
+{Returns the small block type index of a small block manager, i.e. its index in its arena.}
+function GetSmallBlockTypeIndex(APSmallBlockManager: PSmallBlockManager): Byte; inline;
+begin
+  Result := Byte((NativeUInt(APSmallBlockManager) - NativeUInt(@SmallBlockManagers)) mod SizeOf(TSmallBlockArena)
+    div SizeOf(TSmallBlockManager));
+end;
+
 {Subroutine for FastMM_FreeMem_FreeSmallBlock.  The small block manager must already be locked.  Optionally unlocks the
 small block manager before exit.  Returns 0 on success.}
 function FastMM_FreeMem_FreeSmallBlock_ManagerAlreadyLocked(APSmallBlockSpan: PSmallBlockSpanHeader;
@@ -9545,6 +9555,7 @@ begin
               LBlockInfo.MediumBlockSequentialFeedSpanUnusedBytes := 0;
             end;
             LBlockInfo.SmallBlockSpanBlockSize := 0;
+            LBlockInfo.SmallBlockTypeIndex := 0;
             LBlockInfo.IsSequentialFeedSmallBlockSpan := False;
             LBlockInfo.DebugInformation := nil;
 
@@ -9653,6 +9664,7 @@ begin
                         LBlockInfo.BlockType := btSmallBlockSpan;
                         LBlockInfo.UsableSize := LPSmallBlockManager.BlockSize * PSmallBlockSpanHeader(LPMediumBlock).TotalBlocksInSpan;
                         LBlockInfo.SmallBlockSpanBlockSize := LPSmallBlockManager.BlockSize;
+                        LBlockInfo.SmallBlockTypeIndex := GetSmallBlockTypeIndex(LPSmallBlockManager);
                         LBlockInfo.IsSequentialFeedSmallBlockSpan := LSmallBlockOffset > CSmallBlockSpanHeaderSize;
                         if LBlockInfo.IsSequentialFeedSmallBlockSpan then
                           LBlockInfo.SmallBlockSequentialFeedSpanUnusedBytes := LSmallBlockOffset - CSmallBlockSpanHeaderSize
@@ -9670,6 +9682,7 @@ begin
                         LBlockInfo.BlockType := btMediumBlock;
                         LBlockInfo.UsableSize := LMediumBlockSize - CMediumBlockHeaderSize;
                         LBlockInfo.SmallBlockSpanBlockSize := 0;
+                        LBlockInfo.SmallBlockTypeIndex := 0;
                         LBlockInfo.IsSequentialFeedSmallBlockSpan := False;
                         LBlockInfo.SmallBlockSequentialFeedSpanUnusedBytes := 0;
 
@@ -9699,6 +9712,7 @@ begin
                         LBlockInfo.BlockSize := LPSmallBlockManager.BlockSize;
                         LBlockInfo.UsableSize := LPSmallBlockManager.BlockSize - CSmallBlockHeaderSize;
                         LBlockInfo.ArenaIndex := Byte((NativeInt(LPSmallBlockManager) - NativeInt(@SmallBlockManagers)) div SizeOf(TSmallBlockArena));
+                        LBlockInfo.SmallBlockTypeIndex := GetSmallBlockTypeIndex(LPSmallBlockManager);
                         LBlockInfo.BlockType := btSmallBlock;
                         LBlockInfo.IsSequentialFeedMediumBlockSpan := False;
                         LBlockInfo.MediumBlockSequentialFeedSpanUnusedBytes := 0;
@@ -9918,7 +9932,6 @@ end;
 procedure FastMM_GetMemoryManagerState_CallBack(const ABlockInfo: TFastMM_WalkAllocatedBlocks_BlockInfo);
 var
   LPMemoryManagerState: ^TFastMM_MemoryManagerState;
-  LSmallBlockTypeIndex: Cardinal;
 begin
   LPMemoryManagerState := ABlockInfo.UserData;
 
@@ -9952,18 +9965,15 @@ begin
     btSmallBlockSpan:
     begin
       {Reassign the the memory used by the small block span to the small block type.}
-      LSmallBlockTypeIndex := SmallBlockTypeLookup[(NativeUInt(ABlockInfo.SmallBlockSpanBlockSize) - 1) shr CSmallBlockGranularityBits];
-      Inc(LPMemoryManagerState.SmallBlockTypeStates[LSmallBlockTypeIndex].ReservedAddressSpace, ABlockInfo.BlockSize);
+      Inc(LPMemoryManagerState.SmallBlockTypeStates[ABlockInfo.SmallBlockTypeIndex].ReservedAddressSpace,
+        ABlockInfo.BlockSize);
       Dec(LPMemoryManagerState.ReservedMediumBlockAddressSpace, ABlockInfo.BlockSize);
     end;
 
     btSmallBlock:
     begin
       if not ABlockInfo.BlockIsFree then
-      begin
-        LSmallBlockTypeIndex := SmallBlockTypeLookup[(NativeUInt(ABlockInfo.BlockSize) - 1) shr CSmallBlockGranularityBits];
-        Inc(LPMemoryManagerState.SmallBlockTypeStates[LSmallBlockTypeIndex].AllocatedBlockCount);
-      end;
+        Inc(LPMemoryManagerState.SmallBlockTypeStates[ABlockInfo.SmallBlockTypeIndex].AllocatedBlockCount);
     end;
 
   end;
