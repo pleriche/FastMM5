@@ -11015,11 +11015,26 @@ var
   LTokenValues: TEventLogTokenValues;
   LTokenValueBuffer: array[0..CTokenBufferMaxWideChars - 1] of WideChar;
   LPBufferPos, LPBufferEnd: PWideChar;
+  LPBlock: Pointer;
+  LBlockUsableSize: NativeInt;
 begin
   LPLeakSummary := ABlockInfo.UserData;
 
+  {A debug block whose header was overwritten (by an underrun of the block, for example) is reported as the block that
+  contains it, without its debug information:  The flags, the user size and the stack trace entry count in the header
+  cannot be trusted, and logging the block through them could raise an exception or read past the block, which would
+  lose the leak report.}
+  LPBlock := ABlockInfo.BlockAddress;
+  LBlockUsableSize := ABlockInfo.UsableSize;
+  if (ABlockInfo.DebugInformation <> nil)
+    and (ABlockInfo.DebugInformation.CalculateHeaderCheckSum <> ABlockInfo.DebugInformation.HeaderCheckSum) then
+  begin
+    LPBlock := ABlockInfo.DebugInformation;
+    LBlockUsableSize := FastMM_BlockCurrentUserBytes(LPBlock);
+  end;
+
   {Is this an expected memory leak?  If so, ignore it.}
-  if FastMM_PerformMemoryLeakCheck_DetectLeakType(ABlockInfo.BlockAddress, ABlockInfo.UsableSize) <> mltUnexpectedLeak then
+  if FastMM_PerformMemoryLeakCheck_DetectLeakType(LPBlock, LBlockUsableSize) <> mltUnexpectedLeak then
     Exit;
 
   {If individual leaks must be reported, report the leak now.}
@@ -11029,7 +11044,7 @@ begin
 
     LPBufferEnd := @LTokenValueBuffer[High(LTokenValueBuffer)];
     LPBufferPos := AddTokenValues_GeneralTokens(LTokenValues, @LTokenValueBuffer, LPBufferEnd);
-    AddTokenValues_BlockTokens(LTokenValues, ABlockInfo.BlockAddress, LPBufferPos, LPBufferEnd);
+    AddTokenValues_BlockTokens(LTokenValues, LPBlock, LPBufferPos, LPBufferEnd);
 
     {If leak detail is logged to file, then open the log file once and close it after all leaks have been logged.}
     if mmetUnexpectedMemoryLeakDetail in FastMM_LogToFileEvents then
@@ -11039,8 +11054,8 @@ begin
   end;
 
   {Add the block to the memory leak summary.}
-  LBlockContentType := DetectBlockContentType(ABlockInfo.BlockAddress, ABlockInfo.UsableSize);
-  FastMM_PerformMemoryLeakCheck_AddBlockToLeakSummary(LPLeakSummary, ABlockInfo.UsableSize, LBlockContentType);
+  LBlockContentType := DetectBlockContentType(LPBlock, LBlockUsableSize);
+  FastMM_PerformMemoryLeakCheck_AddBlockToLeakSummary(LPLeakSummary, LBlockUsableSize, LBlockContentType);
 end;
 
 procedure FastMM_PerformMemoryLeakCheck_SortNodes(var ALeakSummary: TMemoryLeakSummary);
