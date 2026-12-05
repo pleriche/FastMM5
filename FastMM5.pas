@@ -11059,9 +11059,17 @@ begin
     LPBufferPos := AddTokenValues_GeneralTokens(LTokenValues, @LTokenValueBuffer, LPBufferEnd);
     AddTokenValues_BlockTokens(LTokenValues, LPBlock, LPBufferPos, LPBufferEnd);
 
-    {If leak detail is logged to file, then open the log file once and close it after all leaks have been logged.}
+    {If leak detail is logged to file, then open the log file once and close it after all leaks have been logged.  The
+    lock must be released again before LogEvent, which acquires it.}
     if mmetUnexpectedMemoryLeakDetail in FastMM_LogToFileEvents then
-      OpenEventLogFile;
+    begin
+      EventLogLock.Lock;
+      try
+        OpenEventLogFile;
+      finally
+        EventLogLock.Unlock;
+      end;
+    end;
 
     LogEvent(mmetUnexpectedMemoryLeakDetail, LTokenValues);
   end;
@@ -11190,7 +11198,12 @@ begin
   end;
 
   {The event log file would have been opened when the first leak was detected.}
-  CloseEventLogFile;
+  EventLogLock.Lock;
+  try
+    CloseEventLogFile;
+  finally
+    EventLogLock.Unlock;
+  end;
 end;
 
 
