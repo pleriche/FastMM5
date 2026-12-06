@@ -1256,7 +1256,7 @@ end;
 
 {Gets the textual representation of the stack trace into ABuffer and returns a pointer to the position just after the
 last character.}
-{$if defined(JCLDebug) or defined(ModuleAndOffsetOnly)}
+{$if defined(JCLDebug) or defined(ModuleAndOffsetOnly) or defined(EurekaLog_V7)}
 {Converts an unsigned integer to a hexadecimal string at the buffer location, returning the new buffer position.}
 function NativeUIntToHexBuf(ANum: NativeUInt; APBuffer: PAnsiChar): PAnsiChar;
 const
@@ -1334,6 +1334,18 @@ begin
 end;
 {$ifend}
 
+{$if defined(JCLDebug) or defined(EurekaLog_V7)}
+var
+  LLogStackTrace_Locked: Integer; //0 = unlocked, 1 = locked
+
+{LogStackTrace and LogStackTraceW are protected by a lock - only one thread can be inside them at any given time.}
+procedure BeginLogStackTrace;
+begin
+  while AtomicCmpExchange(LLogStackTrace_Locked, 1, 0) <> 0 do
+    Winapi.Windows.SwitchToThread;
+end;
+{$ifend}
+
 {$ifdef JCLDebug}
 {Subroutine used by LogStackTrace}
 procedure AppendInfoToString(var AString: string; const AInfo: string);
@@ -1344,14 +1356,6 @@ end;
 
 var
   LReturnAddressInfoCache: TReturnAddressInfoCache;
-  LLogStackTrace_Locked: Integer; //0 = unlocked, 1 = locked
-
-{LogStackTrace and LogStackTraceW are protected by a lock - only one thread can be inside them at any given time.}
-procedure BeginLogStackTrace;
-begin
-  while AtomicCmpExchange(LLogStackTrace_Locked, 1, 0) <> 0 do
-    Winapi.Windows.SwitchToThread;
-end;
 
 {Releases the JCL's location info cache if GetReturnAddressInfo used it, and the lock.}
 procedure EndLogStackTrace(ALocationCacheInitialized: Boolean);
@@ -1473,7 +1477,7 @@ begin
 end;
 {$endif}
 
-{$ifdef ModuleAndOffsetOnly}
+{$if defined(ModuleAndOffsetOnly) or defined(EurekaLog_V7)}
 {Describes the return address by the name of the module containing it and its offset in that module, e.g.
 " [MyApp.exe+1A2B3C]", or returns '' if it is not in a loaded module.  The offset can be looked up in the map file of
 the module, after subtracting the address of the code section (usually $1000).}
@@ -1496,7 +1500,9 @@ begin
   else
     Result := '';
 end;
+{$ifend}
 
+{$ifdef ModuleAndOffsetOnly}
 {Describes each return address by module and offset (see GetModuleAndOffsetInfoText).}
 function LogStackTrace(AReturnAddresses: PNativeUInt; AMaxDepth: Cardinal; ABuffer: PAnsiChar): PAnsiChar;
 var
@@ -1596,14 +1602,60 @@ end;
 {$endif}
 
 {$ifdef EurekaLog_V7}
+{Needs EurekaLog 7 or later.  EurekaLog's FastMM_LogStackTrace leaves out, with no output, every return address that
+is not readable, for which GetLocationInfo fails, or whose debug detail is not in the given set.  It is therefore
+called for one return address at a time, and a return address that it leaves out is described by its address and by
+module and offset (see GetModuleAndOffsetInfoText), as in the ModuleAndOffsetOnly build.  The set leaves out ddNone and
+ddModule:  The fallback describes those frames in a known format, whereas any text EurekaLog writes for them would
+suppress it.  EurekaLog does not document whether GetLocationInfo is thread safe, so the calls are serialised with the
+lock that the JCL build uses.}
 function LogStackTrace(AReturnAddresses: PNativeUInt; AMaxDepth: Cardinal; ABuffer: PAnsiChar): PAnsiChar;
+var
+  LInd: Cardinal;
+  LAddress: NativeUInt;
+  LBufferEnd, LEntryStart, LFallbackEnd: PAnsiChar;
+  LFallback: array[0..SizeOf(NativeUInt) * 2 + CMaxInfoTextLength + 1] of AnsiChar;
+  LInfoText: string;
+  LLength: NativeInt;
 begin
-  {Needs EurekaLog 7 or later.  FastMM's buffer has room for 256 characters per stack trace entry, so the size is
-  based on the number of entries:  A fixed size would cut off the text of deeper stack traces.  EurekaLog leaves out
-  the entries whose debug detail is not in the given set, so ddNone and ddModule keep the entries that it can only
-  place in a module (e.g. system DLLs and code without debug info), or not at all, like the other builds do.}
-  Result := EFastMM4Support.FastMM_LogStackTrace(PPointer(AReturnAddresses), AMaxDepth, ABuffer, AMaxDepth * 256,
-    [ddNone, ddModule, ddUnit, ddProcedure, ddSourceCode], True, False, False, True, False, True);
+  Result := ABuffer;
+  {EurekaLog counts its loop from 0 to AMaxDepth - 1 in a Cardinal, which wraps around for AMaxDepth = 0.}
+  if AMaxDepth = 0 then
+    Exit;
+  {FastMM's buffer has room for 256 characters per stack trace entry, so its end is based on the number of entries:
+  A fixed size would cut off the text of deeper stack traces.}
+  LBufferEnd := ABuffer + NativeUInt(AMaxDepth) * 256;
+
+  BeginLogStackTrace;
+  try
+    for LInd := 1 to AMaxDepth do
+    begin
+      LAddress := AReturnAddresses^;
+      if (LAddress = 0) or (Result >= LBufferEnd) then
+        Exit;
+
+      LEntryStart := Result;
+      Result := EFastMM4Support.FastMM_LogStackTrace(PPointer(AReturnAddresses), 1, Result,
+        Integer(LBufferEnd - Result), [ddUnit, ddProcedure, ddSourceCode], True, False, False, True, False, True);
+      if Result = LEntryStart then
+      begin
+        LFallback[0] := #13;
+        LFallback[1] := #10;
+        LFallbackEnd := NativeUIntToHexBuf(LAddress, @LFallback[2]);
+        LInfoText := GetModuleAndOffsetInfoText(LAddress);
+        LFallbackEnd := AppendInfoTextA(PChar(LInfoText), Length(LInfoText), LFallbackEnd);
+        LLength := LFallbackEnd - PAnsiChar(@LFallback);
+        if LLength > LBufferEnd - Result then
+          LLength := LBufferEnd - Result;
+        System.Move(LFallback, Result^, LLength);
+        Inc(Result, LLength);
+      end;
+
+      Inc(AReturnAddresses);
+    end;
+  finally
+    LLogStackTrace_Locked := 0;
+  end;
 end;
 {$endif}
 
