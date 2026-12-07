@@ -125,7 +125,9 @@ uses
   {$ifdef JCLDebug}JCLDebug,{$endif}
   {$ifdef madExcept}madStackTrace,{$endif}
   {$ifdef EurekaLog_Legacy}ExceptionLog,{$endif}
-  {$ifdef EurekaLog_V7}EFastMM4Support,{$endif}
+  {EurekaLog names a routine only through the debug information providers linked in:  EDebugEL reads EurekaLog debug
+  information, EDebugExports export tables ( Windows and other DLLs ).}
+  {$ifdef EurekaLog_V7}EFastMM4Support, EDebugEL, EDebugExports,{$endif}
   System.SysUtils, {$IFDEF MACOS}Posix.Base, SBMapFiles {$ELSE} Winapi.Windows {$ENDIF};
 
 {$R *.res}
