@@ -1,6 +1,6 @@
 {
 
-FastMM 5.07
+FastMM 5.08
 
 Description:
   A fast replacement memory manager for Embarcadero Delphi applications that scales well across multiple threads and CPU
@@ -152,7 +152,7 @@ Supported Compilers:
   Delphi XE3 and later
 
 Supported Platforms:
-  Windows, 32-bit and 64-bit
+  Windows, 32-bit and 64-bit, and Windows on ARM (Arm64EC)
 
 }
 
@@ -240,7 +240,7 @@ dynamic loading is explicitly specified.}
 const
 
   {The current version of FastMM.  The first digit is the major version, followed by a two digit minor version number.}
-  CFastMM_Version = 507;
+  CFastMM_Version = 508;
 
   {The number of arenas for small, medium and large blocks.  Increasing the number of arenas decreases the likelihood
   of thread contention happening (when the number of threads inside a GetMem call is greater than the number of arenas),

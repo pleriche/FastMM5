@@ -15,7 +15,7 @@ Version 5 is a complete rewrite of FastMM. It is designed from the ground up to 
 Homepage: https://github.com/pleriche/FastMM5
 
 ### Developed by
-Pierre le Riche, copyright 2004 - 2025, all rights reserved
+Pierre le Riche, copyright 2004 - 2026, all rights reserved
 
 ### Sponsored by
 [gs-soft AG](https://www.gs-soft.com/)
@@ -66,10 +66,11 @@ The units in the Profiling folder are optional add-ons that build on the public 
 * FastMM_ClearLogFileOnStartup (or ClearLogFileOnStartup) - When defined FastMM_DeleteEventLogFile will be called during startup, deleting the event log file (if it exists).
 * FastMM_Align16Bytes (or Align16Bytes) - When defined FastMM_EnterMinimumAddressAlignment(maa16Bytes) will be called during startup, forcing a minimum of 16 byte alignment for memory blocks.  Note that this has no effect under 64 bit, since 16 bytes is already the minimum alignment.
 * FastMM_5Arenas, FastMM_6Arenas .. FastMM_16Arenas - Increases the number of arenas from the default values (8 small, 4 medium and 8 large block arenas).  For small blocks this is the default number of arenas (CFastMM_DefaultSmallBlockArenaCount), whatever the optimization strategy.  It may be changed with FastMM_SetSmallBlockArenaCount.  See the notes for the CFastMM_DefaultSmallBlockArenaCount constant for guidance on the appropriate number of arenas.
-* FastMM_DisableAutomaticInstall - Disables automatic installation of FastMM as the memory manager.  If defined then FastMM_Initialize should be called from application code in order to install FastMM, and FastMM_Finalize to uninstall and perform the leak check (if enabled), etc.
+* FastMM_DisableAutomaticInstall - Disables automatic installation of FastMM as the memory manager.  If defined then FastMM_Initialize should be called from application code in order to install FastMM, and FastMM_Finalize to uninstall and perform the leak check (if enabled), etc.  Configuration calls made before FastMM_Initialize (the optimization strategy, the small block arena count, the debug mode stack trace entry count and the event log filename) are reset to their defaults, so make them after it.
 * FastMM_EnableMemoryLeakReporting (or EnableMemoryLeakReporting) - If defined then the memory leak summary and detail will be added to the set of events logged to file (FastMM_LogToFileEvents) and the leak summary will be added to the set of events displayed on-screen (FastMM_MessageBoxEvents).
 * FastMM_RequireDebuggerPresenceForLeakReporting (or RequireDebuggerPresenceForLeakReporting) - Used in conjunction with EnableMemoryLeakReporting - if the application is not running under the debugger then the EnableMemoryLeakReporting define is ignored.
-* FastMM_NoMessageBoxes (or NoMessageBoxes) - Clears the set of events that will cause a message box to be displayed (FastMM_MessageBoxEvents) on startup.
+* FastMM_RequireIDEPresenceForLeakReporting (or RequireIDEPresenceForLeakReporting) - Used in conjunction with EnableMemoryLeakReporting - if the Delphi IDE is not running then the EnableMemoryLeakReporting define is ignored.
+* FastMM_NoMessageBoxes (or NoMessageBoxes) - Clears the set of events that will cause a message box to be displayed (FastMM_MessageBoxEvents) on startup, and stops ReportMemoryLeaksOnShutdown = True from adding the leak summary message box on shutdown.
 * FastMM_ShareMM (or ShareMM) - If defined and the module is not a library then FastMM_ShareMemoryManager will be called during startup, sharing the memory manager of the module if the memory manager of another module is not already being shared. Define FastMM_ShareMMIfLibrary as well to also share the memory manager of a library.
 * FastMM_ShareMMIfLibrary (or ShareMMIfLibrary) - If defined together with FastMM_ShareMM then the memory manager is also shared if the module is a library. It has no effect on its own.
 * FastMM_AttemptToUseSharedMM (or AttemptToUseSharedMM) - If defined FastMM_AttemptToUseSharedMemoryManager will be called during startup, switching to using the memory manager shared by another module (if there is a shared memory manager).
@@ -83,7 +84,7 @@ The Tests folder contains console test programs covering the block size classes,
 Delphi XE3 and later
 
 ### Supported Platforms
-Windows, 32-bit and 64-bit
+Windows, 32-bit and 64-bit, and Windows on ARM (Arm64EC)
 
 ### Change Log
 ##### Version 5.00
@@ -160,3 +161,26 @@ Windows, 32-bit and 64-bit
 * Add thread safety to the event log writer, so simultaneous errors from multiple threads will be logged correctly.
 * Fix a critical bug in the AllocMem handler that could cause it to not zero-initialize blocks close to the size limit of medium blocks while debug mode (FastMM_EnterDebugMode) is enabled.
 * Fix many other minor issues reported by users or found via AI code analysis.
+
+##### Version 5.08
+* Add small block arena affinity:  With the mmosOptimizeForSpeed optimization strategy every thread is assigned a small block arena on its first small block allocation (the arena with the fewest live threads at the time), and allocates its small blocks there.  This significantly reduces cache thrashing around the first small block arena in multithreaded applications, at the cost of slightly increased fragmentation.  The other optimization strategies, and debug mode, keep the previous behaviour.
+* Change the default optimization strategy from mmosBalanced to mmosOptimizeForSpeed, and increase the default number of small block arenas from 4 to 8.
+* Add FastMM_SetSmallBlockArenaCount and FastMM_GetSmallBlockArenaCount, so that the number of small block arenas may be changed at runtime (up to CFastMM_MaxSmallBlockArenaCount).
+* Add support for Windows on ARM (Arm64EC).  The debug support library for Arm64EC is named FastMM_FullDebugModeArm64EC.dll.  Since the JCL does not support Arm64EC yet, it describes return addresses by module and offset only.
+* Add FastMM_GetDebugModeOptions and FastMM_SetDebugModeOptions, which control whether free medium blocks are merged and empty small block spans are freed in debug mode.  If an application runs out of address space in debug mode, removing the dmoNeverMergeFreeMediumBlocks option (and if that is not sufficient, dmoNeverFreeSmallBlockSpans as well) reduces memory usage.
+* Callers can now tell when blocks were skipped due to a lock timeout:  FastMM_GetMemoryManagerState and FastMM_GetMemoryMap return whether all blocks were walked, FastMM_GetHeapStatus and FastMM_GetUsageSummary have overloads that return it, and FastMM_LogStateToFile and the memory leak check on shutdown report it.  The lock timeout of FastMM_WalkBlocks is now the total time that a walk waits for locks, so threads that never release their locks can no longer make the leak check on shutdown wait the timeout once for every span.
+* Version 1.74 of the debug support library (FastMM_FullDebugMode.dll) produces more accurate stack traces:  32-bit raw stack traces only report the return addresses of the current call chain (they used to report everything on the stack that looked like a return address), and 64-bit stack traces are always frame based (raw stack traces left out system libraries and modules loaded above 4GB).  Stack traces are now converted to Unicode text (via the new LogStackTraceW), so source file and module names with characters outside the system code page are no longer lost.  With EurekaLog 7, routines in Windows and other DLLs are now named, and return addresses that EurekaLog cannot describe are described by module and offset instead of being left out (thanks to Ian Branch).
+* Fix FastMM_ScanDebugBlocksForCorruption not detecting corruption of small debug blocks.
+* The memory leak check on shutdown no longer fails on a leaked debug block whose header was overwritten (by an underrun of the block, for example):  The block is reported without its debug information, instead of the check failing with an invalid pointer error and the leak report being lost.
+* Freeing a block a second time while it is still at the head of the pending free list is now rejected with an invalid pointer error, instead of corrupting the pending free list.
+* In debug mode a freed medium block is now merged with a free neighbour that never held debug information (such as a fragment that is too small to be binned), so that such fragments are no longer wasted.
+* ReallocMem now respects FastMM_BeginEraseAllocatedBlockContent and FastMM_BeginEraseFreedBlockContent when it has to move the block.
+* If FastMM_FullDebugMode is defined then FastMM now starts in debug mode even if the debug support library is loaded dynamically and is not available (without stack traces), as documented.  The defines that configure event reporting (e.g. FastMM_NoMessageBoxes) now also apply to errors during installation, and with FastMM_NoMessageBoxes defined ReportMemoryLeaksOnShutdown = True no longer shows the leak summary in a message box on shutdown.
+* Critical startup errors are now also displayed for service applications.
+* Fix FastMM_GetMemoryMap not populating the memory map correctly, and FastMM_GetMemoryManagerState counting free small blocks as allocated and, after FastMM_EnterMinimumAddressAlignment, counting small blocks under the next larger size class.
+* The 32-bit assembly language AllocMem and ReallocMem now raise EOutOfMemory for a negative size, like the other code paths.  (Thanks to Maxim Masiutin.)
+* BorlndMM.dll now exports FastMM_ProcessAllPendingFrees, and its GetHeapStatus export no longer takes a timeout parameter (for backward compatibility).
+* Add two optional profiling add-ons in the Profiling folder (see Profiling Tools above):  FastMM_SamplingProfiler, which records the memory manager state over time in a CSV file, and FastMM_SnapshotDiff, which compares two snapshots of the live allocations.  (Thanks to TetzkatLipHoka.)
+* Add a test suite in the Tests folder (see Tests above).  (Thanks to TetzkatLipHoka.)
+* Fix several issues in the Usage Tracker demo, mostly under 64-bit and with more than 2GB of memory.
+* Fix several race conditions in FastMM_WalkBlocks and FastMM_ScanDebugBlocksForCorruption, and many other minor issues reported by users (thanks to Ian Branch, Jan Ryšavý and others) or found via AI code analysis.

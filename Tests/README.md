@@ -130,8 +130,8 @@ Two things cost time to work out and are easy to trip over again:
 ## Compiler support
 
 The tests build with Delphi XE3 and later, matching FastMM5 itself. Verified on
-Win32 and Win64 with Delphi 10 Seattle, 11.3 Alexandria, 12.3 Athens and 13.1:
-72 of 72 runs pass.
+Win32 and Win64 with Delphi 11.3 Alexandria: 42 of 42 runs pass. Earlier versions
+of the suite were also verified with Delphi 10 Seattle, 12.3 Athens and 13.1.
 
 Only the Embarcadero era versions are found automatically, since those are the
 ones that register themselves under `Embarcadero\BDS`. Anything older can be

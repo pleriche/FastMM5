@@ -83,6 +83,9 @@ Change log:
     LogStackTrace, which produces ANSI text, characters that are not in the system code page are lost, e.g. in the names
     of source files.  FastMM5 uses LogStackTraceW if the DLL has it, and LogStackTrace otherwise.  The madExcept and
     EurekaLog builds only have LogStackTrace, since those libraries only produce ANSI text.
+  - The EurekaLog 7 build now names routines in Windows and other DLLs (through the export tables), and describes a
+    return address that EurekaLog cannot describe by module and offset, as the ModuleAndOffsetOnly build does.  It used
+    to leave such return addresses out of the stack trace.  (Thanks to Ian Branch.)
 
 }
 
